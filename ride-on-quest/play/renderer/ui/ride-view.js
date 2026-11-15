@@ -106,7 +106,7 @@
     if (race) { q('.rplate .progress').hidden = true; q('.r-dist').classList.add('r-rank'); q('.r-togo').hidden = false; }
     // レース：残りの周回と距離（最後の1周は「最終周」）。周は、1周の長さ（su.loopLen）で数える
     const togo = () => { const left = Math.max(0, race.su.goal - ride.ridden), n = Math.min(race.laps, Math.max(1, Math.ceil(left / race.su.loopLen - 1e-9))), km = RQ.units.dist(left / 1000); q('.r-togo').textContent = t(n <= 1 ? 'race.final' : 'race.togo', { n, km }); };
-    const place = name => { q('.place').textContent = `〜 ${name === '江良岳' ? `${nm('江良岳')} ── ${D.WORLD.castle}` : root.RQ.i18n.cap(nm(name))} 〜`; q('.place').classList.add('on'); placeT = 4; };
+    const place = name => { q('.place').textContent = root.RQ.i18n.t('ui.place', { n: name === '江良岳' ? `${nm('江良岳')} ── ${D.WORLD.castle}` : root.RQ.i18n.cap(nm(name)) }); q('.place').classList.add('on'); placeT = 4; };
     if (!race) place(net.roads[ride.road].name);
 
     // レース：スタートの前の数え（走らない。ゴーストも動かない）
@@ -117,7 +117,7 @@
       if (before > 0 && hold === 0) { opts.onGo && opts.onGo(); setTimeout(() => { cd.hidden = true; }, 900); }
     }
 
-    function tick(dt) {
+    function tick(dt, _now, draw = true) {   // draw：false なら 3D を描かない（app.js の時計が追いつく途中・隠れている間。2026-11-11 見直し A2）
       if (ended) return;
       if (race && hold > 0) {
         countdown(dt); TR.setGrade(0); v = 0;
@@ -140,7 +140,7 @@
           ended = true; TR.setGrade(0); opts.onEnd && opts.onEnd({ ridden: ride.ridden, time: e.time }); return;
         }
       }
-      if (v3) v3.update(ride, dt, moving, S.cad, v);   // v：速さ（m/s。主人公の歩き・走りの切り替え）
+      if (v3) v3.update(ride, dt, moving, S.cad, v, draw);   // v：速さ（m/s。主人公の歩き・走りの切り替え）
       talkTick(dt);
       if (race) {   // レースの相手（同じ時計で）。順位だけを出す
         const me = RD.info(ride);

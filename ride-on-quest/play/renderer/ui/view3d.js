@@ -105,6 +105,11 @@
 
     // 画面の重さが「軽い」（設定。タブレット向け）なら、描く細かさ・木と岩の数・霧の距離・地面の模様の届く距離を減らす（docs/impl-web.md §5）
     const light = !!(root.RQ.ui && root.RQ.ui.light && root.RQ.ui.light());
+    // 試しの切り替え（2026-11-12 試走 T2：iPhone の夜の足もとの明かりの中にだけ、道に青緑のまだらが出る。こちらの描き方では出ないので、iPhone で 1 つずつ外して原因を探す）。
+    // URL に ?dbg3d=… （, で並べられる）：noglow＝足もとの明かりを出さない／normal＝明かりを加算でなくふつうに重ねる／nodetail＝道の土のつぶの模様を消す／nolamp＝主人公を照らす光を足さない／
+    // glow1＝足もとの明かりを、前の canvas の絵で描く（2026-11-15 U8 でふだんは式に替えた。比べ用）。ふだんは何もしない
+    const DBG3D = (() => { try { return new Set(String(new URLSearchParams(root.location.search).get('dbg3d') || '').split(',').filter(Boolean)); } catch (_) { return new Set(); } })();
+    if (DBG3D.has('nolamp')) root.__rq.noHeroLamp = true;
     NSUB = light ? 3 : 4;
     const renderer = new T.WebGLRenderer({ antialias: !dots });
     renderer.setPixelRatio(Math.min(light ? 1 : 2, devicePixelRatio || 1));
@@ -244,7 +249,7 @@
         sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec4 uCity;\nvarying vec3 vWPos;' + NOISE_GLSL)
           .replace('#include <color_fragment>', `#include <color_fragment>
           { float fade = 1.0 - smoothstep(30.0, 90.0, length(vViewPosition)); vec2 c1 = floor(vWPos.xz / 0.5);
-            diffuseColor.rgb *= 1.0 + fade * ((rq_h(c1) - 0.5) * 0.3 + step(0.93, rq_h(c1 + 9.0)) * 0.18);
+            ${DBG3D.has('nodetail') ? '' : 'diffuseColor.rgb *= 1.0 + fade * ((rq_h(c1) - 0.5) * 0.3 + step(0.93, rq_h(c1 + 9.0)) * 0.18);'}
             float inCity = step(uCity.x, vWPos.x) * step(vWPos.x, uCity.z) * step(uCity.y, vWPos.z) * step(vWPos.z, uCity.w);
             if (inCity > 0.5) {
               ${edge ? 'diffuseColor.rgb = vec3(0.74, 0.72, 0.68) * (0.92 + 0.1 * rq_h(floor(vWPos.xz / 0.7)));   // 縁石' : `vec2 q = vWPos.xz / 0.7; float row = floor(q.y); vec2 u = vec2(q.x + 0.5 * mod(row, 2.0), q.y); vec2 cell2 = floor(u); vec2 fr = fract(u);
@@ -1130,11 +1135,17 @@
     // 地面に置く板（加算で重ねる丸い光。ふちはぼかす）で、地面の傾きに沿わせる。明るさは夜の度合い（灯台と同じ S.night。トンネルの中は昼でも出す）。主人公は大きく明るめ、ほかは小さめ。遠い人は見える範囲（70 m）だけ。「軽い」では主人公だけ
     let glowK = 0;
     const glowTex = (() => { const cv = document.createElement('canvas'); cv.width = cv.height = 64; const c = cv.getContext('2d'), g = c.createRadialGradient(32, 32, 2, 32, 32, 32); g.addColorStop(0, 'rgba(255,236,176,1)'); g.addColorStop(0.5, 'rgba(255,214,140,0.45)'); g.addColorStop(1, 'rgba(255,200,120,0)'); c.fillStyle = g; c.fillRect(0, 0, 64, 64); const t = new T.CanvasTexture(cv); return t; })();
+    // 明かりの板は、絵を使わず、板の上の位置から濃さを式で計算する（2026-11-15 試走 U8。iPhone の WebKit で、canvas で作った絵〔上の glowTex〕が乱れて、
+    // 明かりの中に青緑の斑点が出た。実機で確かめた：canvas の絵のまま〔ミップマップなし・奥行きを比べない・板を高く〕＝出る、数で作った絵・式＝出ない）。
+    // 濃さの曲線は前の canvas の絵と同じ（中心 1 → 半分の所で 0.45 → ふちで 0）。前の canvas の絵は ?dbg3d=glow1 で比べられる（normal はそのときだけ効く）
+    const glowMat3 = () => new T.ShaderMaterial({ transparent: true, blending: T.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, uniforms: { opacity: { value: 0 } },
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform float opacity; varying vec2 vUv; void main() { float r = min(1.0, length(vUv - 0.5) * 2.0); float a = r < 0.5 ? 1.0 - 1.1 * r : 0.45 * (1.0 - (r - 0.5) / 0.5); gl_FragColor = vec4(vec3(1.0, 0.886, 0.627) * max(a, 0.0) * opacity, 1.0); }' });
     const glowGeo = new T.PlaneGeometry(1, 1); glowGeo.rotateX(-Math.PI / 2);
-    const makeGlow = () => { const m = new T.Mesh(glowGeo, new T.MeshBasicMaterial({ map: glowTex, transparent: true, blending: T.AdditiveBlending, depthWrite: false, opacity: 0, fog: false, polygonOffset: true, polygonOffsetFactor: -3 })); m.renderOrder = 1; m.visible = false; scene.add(m); return m; };
+    const makeGlow = () => { const m = new T.Mesh(glowGeo, !DBG3D.has('glow1') ? glowMat3() : new T.MeshBasicMaterial({ map: glowTex, transparent: true, blending: DBG3D.has('normal') ? T.NormalBlending : T.AdditiveBlending, depthWrite: false, opacity: 0, fog: false, polygonOffset: true, polygonOffsetFactor: -3 })); m.renderOrder = 1; m.visible = false; if (m.material.uniforms) m.onBeforeRender = () => { m.material.uniforms.opacity.value = m.material.opacity; }; scene.add(m); return m; };
     const _gn = new T.Vector3(), _gu = new T.Vector3(0, 1, 0);
     function placeGlow(m, x, y, z, size, k) {
-      if (k < 0.01) { m.visible = false; return; }
+      if (k < 0.01 || DBG3D.has('noglow')) { m.visible = false; return; }
       const gx = groundY(x + 0.8, z) - groundY(x - 0.8, z), gz = groundY(x, z + 0.8) - groundY(x, z - 0.8);
       _gn.set(-gx / 1.6, 1, -gz / 1.6).normalize(); m.quaternion.setFromUnitVectors(_gu, _gn);
       // 道の帯（地面 +0.35 m）より上に置く（2026-10-28 試走の指摘 26：+0.16 m では道の下に隠れ、道のわきの地面だけが明るかった）
@@ -1219,7 +1230,7 @@
     // 戦闘中は主人公と地名の看板を隠し、前（敵のいるほう）に寄って見る
     const setBattle = on => { zoomTo = on ? 1 : 0; signsOn = !on; sprites.forEach(sp => { sp.visible = signsOn; }); };
     // ride：RQ.ride.createRide() の結果。moving：漕いでいるか
-    function update(ride, dt, moving, cad, speed = 0) {   // speed：速さ（m/s）
+    function update(ride, dt, moving, cad, speed = 0, draw = true) {   // speed：速さ（m/s）。draw：false なら動かすだけで描かない（隠れている間・追いつく途中の歩。2026-11-11 見直し A2）
       // テスト用：window.__rq.cam = { x, y, z, lx, ly, lz } を入れると、そのカメラで描く（ランドマークなどを近くから確かめる）。groundY も渡す
       root.__rq.groundY = groundY; root.__rq.built = built; root.__rq.scene = scene; root.__rq.camera = camera; root.__rq.tunh = TUNH;
       // テスト用：火山の演出（噴煙・溶岩の粒・赤い光の板・城のかがり火・赤いもや）の今の状態。消えたときに呼んで、中身を見る（2026-10-24）
@@ -1328,7 +1339,7 @@
       }
       root.__rq.camInHouse = featView ? featView.near(camPos.x, camPos.z, 0.5) : 0;   // テスト用：カメラが家（の壁から 0.5 m 以内）にあるか
       cave(dt, camPos, here);
-      renderer.render(scene, camera);
+      if (draw) renderer.render(scene, camera);
     }
     function dispose() {
       gone = true; ro.disconnect();

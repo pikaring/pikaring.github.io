@@ -7,7 +7,7 @@
    パワー・心拍は持たない。 */
 (function (root) {
   const RN = typeof require !== 'undefined' ? require('./roadnet.js') : root.RQ.roadnet;
-  const VERSION = 1, STEP = 5;                  // pts は5秒ごと（と、道が変わる所）
+  const VERSION = 1, STEP = 5, END_NEAR = 15;   // pts は5秒ごと（と、道が変わる所）。END_NEAR：道の端に着いたとみなす近さ（m。1 秒＝約 50 km/h の走り）
   const SHOW_M = 250, NAME_M = 100;             // 絵を出す距離、名前を出す距離（緯度・経度の直線距離。ユーザー確認済み）
   const NAMES = ['ミナ', 'トール', 'リュカ', 'ノエ', 'カイ', 'ソラ', 'ハル', 'ユウ', 'レン', 'ミオ', 'タロ', 'サキ', 'ジン', 'アカリ', 'ロク', 'ヒナ', 'ダン', 'セナ', 'コウ', 'ナギ', 'テツ', 'リオ', 'モモ', 'ゴロー'];
 
@@ -24,7 +24,9 @@
         // 引き返し（同じ道で向きだけ変わった）：前の道の終わり・次の道の始まりは、道の端ではなく、いまの位置（同じ場所を、前の向き・新しい向きで言うだけ）。
         // 前は端（長さ・0）にしていたので、位置が飛び、共有サーバーが「速すぎる動き」（422）で断った（2026-10-24）
         const uturn = !first && last && last.rd === smp.rd;
-        if (!first && last) { const lenL = net.roads[last.rd].len, tb = Math.max(0, t - 0.5); pts.push([tb, route.length - 1, +(uturn ? travel(last.rd, last.rs, last.rdir) : lenL).toFixed(1)]); }   // 前の道の終わり
+        // 前の道の終わり：道の端（長さ）は、端の近く（END_NEAR m 以内）まで来ていたときだけ。入ったばかりで引き返した（分かれ道を越えて 1 秒以内に戻った）ときは、
+        // いまの位置（2026-11-11 見直し A6(b)：端と書いていたので、0.5 秒で道 1 本ぶん進んだことになり、共有サーバーが「速すぎる動き」（422）で断った）
+        if (!first && last) { const lenL = net.roads[last.rd].len, tb = Math.max(0, t - 0.5), lt = travel(last.rd, last.rs, last.rdir); pts.push([tb, route.length - 1, +(uturn || lenL - lt > END_NEAR ? lt : lenL).toFixed(1)]); }
         route.push([net.roads[smp.rd].name, smp.rdir]); cur = key;
         pts.push([first ? t : Math.max(0, t - 0.5), route.length - 1, first || uturn ? +travel(smp.rd, smp.rs, smp.rdir).toFixed(1) : 0]);   // 次の道の始まり
       } else if (t % STEP === 0) pts.push([t, route.length - 1, +travel(smp.rd, smp.rs, smp.rdir).toFixed(1)]);

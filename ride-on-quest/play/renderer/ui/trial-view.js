@@ -36,24 +36,32 @@
       const pages = text && text.raw != null ? [text.raw] : U.talkPages(q('.talk .text'), t('talk.quote', { text: loc(text) }));
       if (pages.length > 1) lines.unshift(...pages.slice(1).map(raw => ({ raw })));
       stopType = U.typeText(q('.talk .text'), pages[0]); lineT = 0;
+      return pages.length;
     };
+    // 試練が終わったあと（ended）は tick で次の窓に進めない（足を止めると時計も止まる）ので、この時計で続きの窓を出す。窓に触っても次へ
+    // （2026-11-10 窓口の読み直し：結果の文が 4 行以上だと、2 つ目からの窓が出なかった）
+    let pageTimer = null;
+    const nextPage = () => { clearTimeout(pageTimer); pageTimer = null; if (!screen.contains(queen) || !lines.length) return; say(lines.shift()); if (lines.length) pageTimer = setTimeout(nextPage, LINE_SEC * 1000); };
+    q('.talk .text').addEventListener('click', () => { if (ended && lines.length) nextPage(); });
     setPose('talk');
     say(lines.shift());
 
     function onEvents(evs) {
       for (const e of evs) {
-        if (e.type === 'rampStart') { lines = []; setPose('talk', 4); say(t('trial.start')); setTimeout(() => { if (!ended) q('.trial').classList.add('queen-gone'); }, 4000); }   // 試練が始まったら、上の女王（絵と窓）は消える（2026-10-26 ユーザー判断。開始のひとことが読めるよう 4 秒あとに）
+        if (e.type === 'rampStart') { lines = []; const n = say(t('trial.start')); setPose('talk', 4 + (n - 1) * LINE_SEC); setTimeout(() => { if (!ended) q('.trial').classList.add('queen-gone'); }, (4 + (n - 1) * LINE_SEC) * 1000); }   // 試練が始まったら、上の女王（絵と窓）は消える（2026-10-26 ユーザー判断。開始のひとことが読めるよう 4 秒あとに。スマホの縦で窓が 2 つ以上なら、最後の窓も 4 秒読めるまで）
         else if (e.type === 'level' && e.cheer) { setPose('cheer', 3); say(e.cheer); }
         else if (e.type === 'done') done(e);
       }
     }
     function done(e) {
       ended = true; q('.trial').classList.remove('queen-gone');   // 試練が終わったら、女王が出てくる
+      q('.trial').classList.add('done');   // 結果の窓が出ている印（phone.css：スマホではこの間、走行データ・地図・速度計・ペースメーカーの窓を隠す。2026-11-10 窓口）
       TR.setGrade(0);
       const prev = U.ftp();
       if (!e.ftp) setPose('stern');
       else if (e.ftp > prev) { setPose('surprised'); setTimeout(() => { if (screen.contains(queen)) setPose('praise'); }, 2500); }
       else setPose('praise');
+      lines = [];   // 残っていた励ましの続きは捨てて、結果の文だけにする
       if (e.ftp) say(t('trial.done', { ftp: e.ftp, more: e.ftp > prev ? t('trial.stronger', { d: e.ftp - prev }) : '' }));
       else say(t('trial.noFtp'));
       const box = U.el('div', 'buttons');
@@ -61,12 +69,15 @@
       const no = U.el('button'); no.textContent = e.ftp ? t('trial.noSave') : t('ui.back'); no.onclick = () => opts.onDone(null, tr); box.appendChild(no);
       q('.talk .effect').textContent = e.ftp ? '✦ ' + t('trial.calc', { best1: e.best1, ftp: e.ftp }) + (tr.phase !== 'warmup' && tr.target ? '　' + t('trial.with', { w: tr.target }) : '') : '';   // どこまで並んで走ったか：ワット数で（名前ではなく）
       q('.talk').appendChild(box);
+      if (lines.length) pageTimer = setTimeout(nextPage, LINE_SEC * 1000);   // 結果の文の続きの窓
+      draw();   // 上の試練の窓を「試練の終わり」に替え、「ここまで」を隠す（終わると tick が draw を呼ばないので、ここで一度。2026-11-10 窓口：「Step 3 / Stop here」のまま残っていた）
     }
 
     function draw() {
       const ramp = tr.phase === 'ramp';
       q('.phase').textContent = tr.phase === 'done' ? t('trial.end') : ramp ? t('trialRep.stepN', { n: tr.level }) : t('trial.warm');
       q('.target b').textContent = tr.target;
+      q('.target').hidden = tr.phase === 'done';   // 終わったら目標のワット数は出さない（「試練の終わり」だけ）
       const left = ramp ? TL.STEP_SEC - (tr.t % TL.STEP_SEC) : TL.WARM_SEC - tr.t;
       q('.giveup').hidden = !ramp || ended;
       q('.info').textContent = tr.phase === 'done' ? '' : ramp

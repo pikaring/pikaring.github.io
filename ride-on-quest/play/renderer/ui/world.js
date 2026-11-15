@@ -42,21 +42,21 @@
     // 右上に島の現在地と、これから走る道（何もしなかった場合）
     const drawMini = U.minimap(q('.world-map'), net, () => { const i = RD.info(ride); const ra = ride.force ? null : RD.routeAhead(ride); return ra ? { lat: i.lat, lon: i.lon, route: ra.now, route2: ra.next, ghosts: gframe.filter(g => g.map) } : { lat: i.lat, lon: i.lon, route: RD.preview(ride, 1500, 40).map(p => [p[0], p[1]]), ghosts: gframe.filter(g => g.map) }; });
     // 戦闘中は場所の名前を出さない（敵の絵に重なるため）
-    const place = name => { if (inBattle) return; q('.world-place').textContent = `〜 ${root.RQ.i18n.cap(root.RQ.i18n.n(name))} 〜`; q('.world-place').classList.add('on'); placeT = 4; };
+    const place = name => { if (inBattle) return; q('.world-place').textContent = root.RQ.i18n.t('ui.place', { n: root.RQ.i18n.cap(root.RQ.i18n.n(name)) }); q('.world-place').classList.add('on'); placeT = 4; };
     place(net.roads[ride.road].name);
 
     // 道端の NPC（2026-10-22 ユーザー要望。roadside.js）：会話の少し前に、道の先のふちに立たせる
     const side = root.RQ.roadside.create({ net, ride, v3 });
     root.__rq.placeNpc = (char, sec) => side.place(char, sec, 5);   // テスト用：道端に立たせる（'camp' で野営地のテント）
 
-    function tick(dt) {
+    function tick(dt, draw = true) {   // draw：false なら 3D を描かない（app.js の時計が追いつく途中・隠れている間）
       const g = gradeNow(), mass = U.massKg();
       // 速さはパワーと坂から（1回で大きく進む早送りのときは細かく分ける）
       for (let k = Math.ceil(dt / 0.05), h = dt / k; k > 0; k--) v = Math.min(RD.MAX_SPEED, root.RQ.phys.physStep(v, S.power, g, mass, h));
       if (S.power > 0) v = Math.max(v, root.RQ.data.TUNE.minKmh / 3.6);   // 漕いでいる間は、急な坂でも最低 1 km/h（data.js の TUNE.minKmh）
       for (const e of RD.step(ride, dt, v)) if (e.type === 'place' || (e.type === 'road' && e.show !== false)) place(e.name);
       const moving = S.power >= 10 || S.cad >= 20;
-      if (v3) v3.update(ride, dt, moving, S.cad, v);   // v：速さ（m/s。主人公の歩き・走りの切り替え）
+      if (v3) v3.update(ride, dt, moving, S.cad, v, draw);   // v：速さ（m/s。主人公の歩き・走りの切り替え）
       clock += dt;
       if (encounters) encounters.tick(clock, ride, S.power, { hold: inBattle });   // 旅人は、見える範囲で出会うように出す
       if (pm) { for (const e of pm.tick(dt, ride, v, pace(), mass)) if (e.type === 'arrive') pacerSay(e); }   // 女王が降りてきて並ぶあいだは、試練の画面の上の女王（絵と窓）を消す

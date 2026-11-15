@@ -9,6 +9,9 @@
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const c = cv.getContext('2d'); draw(c);
     const t = new T.CanvasTexture(cv); t.magFilter = T.NearestFilter; t.minFilter = T.NearestFilter; return t;
   }
+  // 月齢（日）：既知の新月（2000-01-06 18:14 UTC）からの日数を、朔望月（29.530588853 日）で割った余り。むずかしい天文の式は使わない（ずれは半日ほど）
+  const SYNODIC = 29.530588853, NEW_MOON_MS = Date.UTC(2000, 0, 6, 18, 14);
+  const moonAge = ms => { const d = (ms - NEW_MOON_MS) / 86400000; return ((d % SYNODIC) + SYNODIC) % SYNODIC; };
   const disc = (c, cx, cy, r, col) => { c.fillStyle = col; for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (x * x + y * y <= r * r + 0.5) c.fillRect(Math.round(cx + x), Math.round(cy + y), 1, 1); };
 
   function create(T, scene, { light = false } = {}) {
@@ -30,7 +33,25 @@
     dome.renderOrder = -10; dome.frustumCulled = false; g.add(dome);
     // 太陽・月（ドット絵の円）
     const sunTex = pixelTex(T, 20, 20, c => { disc(c, 9.5, 9.5, 9, '#ffd060'); disc(c, 9.5, 9.5, 7, '#fff2b0'); disc(c, 9.5, 9.5, 5, '#fffbe0'); });
-    const moonTex = pixelTex(T, 16, 16, c => { disc(c, 7.5, 7.5, 7, '#dfe6ff'); disc(c, 5, 5, 1, '#aab4d8'); disc(c, 10, 9, 2, '#aab4d8'); disc(c, 6, 11, 1, '#aab4d8'); });
+    // 月（2026-11-15 試走 U7・判断 34c：ユーザー「もう月がまん丸じゃなくてギザギザ模様なのは何か意味があるのかな。」）：32×32 のドットで丸く、端末の日付の月齢で満ち欠けする。
+    // 欠けた側は空がほんのり透ける暗い色（空になじむ）。明るさ（月明かりの強さ）は変えない。テスト用に window.__rq.moonAge（日、0〜29.5）で月齢を固定できる
+    const MOON = 32, moonCv = document.createElement('canvas'); moonCv.width = moonCv.height = MOON;
+    const moonTex = new T.CanvasTexture(moonCv); moonTex.magFilter = T.NearestFilter; moonTex.minFilter = T.NearestFilter;
+    let moonDrawn = null;
+    function drawMoon(age) {
+      const c = moonCv.getContext('2d'); c.clearRect(0, 0, MOON, MOON);
+      const r = 14.5, cx = 15.5, cy = 15.5, k = Math.cos(2 * Math.PI * age / SYNODIC), waxing = age < SYNODIC / 2;
+      const craters = [[10, 10, 2.2], [20, 18, 3.2], [12, 22, 1.8], [21, 9, 1.4], [15, 15, 1.2]];
+      for (let y = 0; y < MOON; y++) for (let x = 0; x < MOON; x++) {
+        const u = (x + 0.5 - cx - 0.5) / r, v = (y + 0.5 - cy - 0.5) / r; if (u * u + v * v > 1) continue;
+        const w = Math.sqrt(Math.max(0, 1 - v * v)), lit = waxing ? u > k * w : u < -k * w;   // 明暗の境（楕円）。北半球の見え方（満ちるときは右から）
+        const crater = craters.some(([a, b, cr]) => (x - a) ** 2 + (y - b) ** 2 <= cr * cr);
+        c.fillStyle = lit ? (crater ? '#aab4d8' : '#dfe6ff') : 'rgba(150,160,200,0.13)';
+        c.fillRect(x, y, 1, 1);
+      }
+      moonTex.needsUpdate = true;
+    }
+    const moonAgeNow = () => { const a = root.__rq && root.__rq.moonAge; return a != null ? +a : moonAge(Date.now()); };
     const body = (tex, size) => { const s = new T.Sprite(new T.SpriteMaterial({ map: tex, transparent: true, fog: false, depthWrite: false })); s.scale.set(size, size, 1); g.add(s); return s; };
     const sun = body(sunTex, 560), moon = body(moonTex, 380);
     // 星：夜だけ（上の半球に決まった並びで）
@@ -64,6 +85,7 @@
       const lead = S.night > 0.5 ? S.moonDir : S.sunDir;
       dome.material.uniforms.uSunDir.value.set(...S.sunDir); dome.material.uniforms.uSunCol.value.setRGB(...S.sunCol); dome.material.uniforms.uGlow.value = S.glow;
       sun.visible = S.sun > 0 && S.sunDir[1] > -0.02; sun.position.set(S.sunDir[0], S.sunDir[1], S.sunDir[2]).multiplyScalar(R_BODY); sun.material.opacity = Math.min(1, S.sun * 1.4);
+      { const age = moonAgeNow(), key = Math.round(age * 4) / 4; if (key !== moonDrawn) { moonDrawn = key; drawMoon(age); } }   // 月齢（6 時間ごとに描き直す）
       moon.visible = S.moon > 0 && S.moonDir[1] > -0.02; moon.position.set(S.moonDir[0], S.moonDir[1], S.moonDir[2]).multiplyScalar(R_BODY); moon.material.opacity = Math.min(1, S.moon * 1.4);
       stars.material.opacity = Math.max(0, (S.night - 0.3) / 0.7);
       tint.set(0xffffff).lerp(warm, Math.min(1, S.glow * 0.7)).lerp(dark, S.night * 0.78);
@@ -72,5 +94,5 @@
     }
     return { update };
   }
-  (root.RQ = root.RQ || {}).sky = { create };
+  (root.RQ = root.RQ || {}).sky = { create, moonAge, SYNODIC };
 })(window);

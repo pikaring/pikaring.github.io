@@ -242,6 +242,10 @@
     mercenary: { n: '傭兵',   sex: 'm', sp: 'g', plan: 'climb' },
   };
   const HERO_ORDER = ['warrior', 'wizard', 'monk', 'priest', 'valkyrie', 'elf', 'samurai', 'mercenary'];
+  // あとから出す主人公（2026-11-12 ユーザー判断 12b：発売のときは 4 人で始め、残りの 4 人は主人公選びの 2 ページ目に「Coming soon」の枠で見せる）。
+  // ここから外すと、その主人公を選べるようになる（1 人ずつ出せる）。アプリ版・ブラウザ版とも同じ。絵・3D・ゴースト・ペースメーカー・旅人の姿は、ここに入れても出る
+  const HERO_LATER = ['valkyrie', 'elf', 'samurai', 'mercenary'];
+  const HERO_PLAY = HERO_ORDER.filter(id => !HERO_LATER.includes(id));   // 選べる主人公（主人公選び・試練・続けて走る・フリーライド・レース・装備）
 
   // 敵（ユーザー案：舞台は火の島）。area：出る場所（coast＝海岸・崖、forest＝山腹・森、summit＝火口・山頂）。
   // 敵は見た目と格（雑魚・中ボス・ボス）だけで、メニューは職業のプランから出す（2026-10-20 ユーザー判断）。
@@ -327,7 +331,7 @@
     mercenary: { fx: 'slash', skill: '岩砕き',    crit: '大地割り', gold3: '黄金の山崩し' },       // 2026-10-27 案（大剣を両手で振る。演出は戦士の剣の閃きを借りる）
   };
 
-  const api = { WORLD, BATTLE, STARS, ATTR, PLANS, PHASES, LEVELS, MAX_LEVEL, dayOf, ITEMS, itemsOf, reelFrac, ERG_REST, DIFFICULTY, HEROES, HERO_ORDER, ENEMIES, AREAS, MOBS, SMALL, ELITES, KIND, TUNE, SKILLS };
+  const api = { WORLD, BATTLE, STARS, ATTR, PLANS, PHASES, LEVELS, MAX_LEVEL, dayOf, ITEMS, itemsOf, reelFrac, ERG_REST, DIFFICULTY, HEROES, HERO_ORDER, HERO_LATER, HERO_PLAY, ENEMIES, AREAS, MOBS, SMALL, ELITES, KIND, TUNE, SKILLS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else (root.RQ = root.RQ || {}).data = api;
 })(typeof window !== 'undefined' ? window : globalThis);

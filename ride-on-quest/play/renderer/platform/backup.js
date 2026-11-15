@@ -9,6 +9,8 @@
 (function (root) {
   const FORMAT = 'ride-on-quest-backup', V = 1;
   const PREFIX = 'rq.', SHARE_LS = 'rq.shareKeys';
+  // 書き出さない・読み込みで消さないもの：合言葉（別に持つ）・走っている途中の控え（rq.resume*）・itch のログイン（rq.itch・rq.itchPkce。この機械のもの。2026-11-11 見直し）
+  const own = k => !!k && k.startsWith(PREFIX) && k !== SHARE_LS && !k.startsWith('rq.resume') && !k.startsWith('rq.itch');
   const MAX_BYTES = 30 * 1024 * 1024;   // これより大きいファイルは読まない（ゴースト30個でも 1 MB ほど）
 
   const isObj = o => !!o && typeof o === 'object' && !Array.isArray(o);
@@ -20,7 +22,7 @@
     const out = {};
     for (let i = 0; i < storage.length; i++) {
       const k = storage.key(i);
-      if (k && k.startsWith(PREFIX) && k !== SHARE_LS && !k.startsWith('rq.resume')) out[k] = storage.getItem(k);
+      if (own(k)) out[k] = storage.getItem(k);
     }
     return out;
   }
@@ -44,17 +46,26 @@
     const ls = {};
     for (const [k, v] of Object.entries(d.ls)) {
       if (!k.startsWith(PREFIX) || typeof v !== 'string') throw new Error('記録のファイルが壊れています');
-      if (k !== SHARE_LS) ls[k] = v;
+      if (own(k)) ls[k] = v;
     }
     return { ls, ghosts: d.ghosts.filter(goodGhost), shareKeys: isObj(d.shareKeys) ? d.shareKeys : null, created: o.created || '', from: o.from || '' };
   }
 
   // localStorage の rq.* を、読み込んだものに入れ替える（合言葉は除く。置き場所が違うので backupSet が戻す）
+  // 書けなかったとき（上限など）は、元に戻して例外を投げる（2026-11-11 見直し：前は途中まで消えたままになった）
   function restoreLs(storage, ls) {
-    const old = [];
-    for (let i = 0; i < storage.length; i++) { const k = storage.key(i); if (k && k.startsWith(PREFIX) && k !== SHARE_LS) old.push(k); }
-    old.forEach(k => storage.removeItem(k));
-    for (const [k, v] of Object.entries(ls)) storage.setItem(k, v);
+    const old = {};
+    for (let i = 0; i < storage.length; i++) { const k = storage.key(i); if (own(k)) old[k] = storage.getItem(k); }
+    try {
+      Object.keys(old).forEach(k => storage.removeItem(k));
+      for (const [k, v] of Object.entries(ls)) if (own(k)) storage.setItem(k, v);
+    } catch (e) {
+      try {
+        for (let i = storage.length - 1; i >= 0; i--) { const k = storage.key(i); if (own(k)) storage.removeItem(k); }
+        for (const [k, v] of Object.entries(old)) storage.setItem(k, v);
+      } catch (_) { /* 戻せなかった */ }
+      throw e;
+    }
   }
 
   // ファイルの名前（英数字と日時。ブラウザによっては日本語の名前がダウンロードの名前にならないため）

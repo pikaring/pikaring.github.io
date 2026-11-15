@@ -234,6 +234,18 @@ output { font-variant-numeric: tabular-nums; min-width: 60px; }
 .king b { color: var(--c); margin-right: 8px; }
 .saved { display: flex; align-items: center; gap: 8px; }
 .saved[hidden] { display: none; }
+/* iPhone・iPad のまとめ：上に大きな「記録をダウンロード」（2026-11-12 試走 判断 17a。押す所は 44px 以上） */
+.dl-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 10px 0; padding: 10px 12px; border: 2px solid #fc4c02; border-radius: 8px; }
+.dl-top[hidden] { display: none; }
+/* タイトル・説明のコピー（U6）：まとめの上に。押す所は 44px 以上 */
+.copy-top { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; margin: 8px 0; }
+.copy-top .copy-note { flex-basis: 100%; font-size: 13px; color: var(--dim); }
+.copy-top button { min-height: 44px; white-space: nowrap; }
+.dl-top .dl-btn { min-height: 52px; padding: 8px 22px; font-size: 18px; font-weight: bold; border-color: #fc4c02; }
+.dl-top .dl-btn[hidden] { display: none; }
+.dl-top .dl-msg { font-size: 15px; color: var(--text); }
+.dl-top.done { border-color: var(--line); }
+.dl-top.done .dl-msg { color: var(--dim); }
 
 /* タイトルロゴ */
 .select .logo { height: 14vh; max-height: 120px; filter: drop-shadow(0 3px 8px #000c); }
@@ -918,6 +930,7 @@ html:not([lang="ja"]) .course-card .how { flex: none; -webkit-line-clamp: 1; }
 /* 走り終わったあとの「これで終わる／続けて走る」（2026-10-22 ユーザー要望。ui/extra-view.js）：画面のまん中に黒地の窓 */
 .end-choice { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); z-index: 6; padding: 3cqh 4cqh; text-align: center; min-width: 44cqh; }
 .end-choice.resume-ask { box-shadow: 0 0 0 200vmax #000b; z-index: 20; }   /* 読み直したあとの「さっきの走りが途中です」（2026-11-10 判断 85B）：選ぶ画面を暗くして前に出す */
+.resume-veil { position: absolute; inset: 0; z-index: 19; }   /* その窓の後ろ：選ぶ画面を押せなくする（暗くするのは窓の影。後ろは inert でフォーカスもできない） */
 .end-choice .ec-title { font-size: var(--fs-l); margin-bottom: 1cqh; }
 .end-choice .ec-note { font-size: var(--fs-s); color: var(--dim, #bbb); margin-bottom: 1.6cqh; }
 .end-choice .ec-note[hidden] { display: none; }
@@ -1021,6 +1034,8 @@ body:has(.end-choice) .turn { bottom: 2%; }
 
 /* どの版か（ブラウザ版だけ）：タイトルの右下の隅に小さく */
 #screen .build-tag { position: absolute; right: 1.2cqh; bottom: .8cqh; font-size: var(--fs-s); color: #ffffff99; pointer-events: none; }
+#screen .build-tag { display: flex; flex-direction: column; align-items: flex-end; }
+#screen .build-tag .beta-tag { white-space: nowrap; }   /* オープンベータの知らせ（28a）：版の印のすぐ上に、同じ大きさで（横に並べると、パソコンで主人公の札にかかったため） */
 
 /* 試練が始まったら上の女王（絵と窓）は消え、終わったら出てくる（2026-10-26） */
 .trial.queen-gone .queen, .trial.queen-gone .talk { display: none; }
@@ -1040,3 +1055,37 @@ body:has(.end-choice) .turn { bottom: 2%; }
 .world-map:hover, .ride .minimap:hover { border-color: #ffd84a; }
 .course-switch { position: absolute; inset: 0; z-index: 40; background: rgba(0,0,0,.82); }
 .course-switch .select.courses { background: transparent; }
+
+/* 走り始める前の「トレーナーにつながっていません」の窓（2026-11-12 売る前の見直し B1。app.js の askTrainer） */
+.start-ask .box { text-align: center; }
+.start-ask .ask-btns { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.start-ask .ask-btns button { flex: 1 1 auto; }
+/* 言語の窓のボタンが 390 幅で枠からはみ出していた（−9〜399px。売る前の見直し）：狭いときは縮める */
+.lang-choices button { min-width: 0; flex: 1 1 0; max-width: 9em; }
+
+/* 最初の読み込みの「読み込み中… / Loading…」（B5。index.html に最初から書き、app.js が消す） */
+.boot-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #f3dc8a; font-size: 20px; letter-spacing: .1em; background: #000; z-index: 5; }
+
+/* 設定の「遊び方・規約」のボタン（2026-11-12） */
+#settings .page-links { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* 戦闘の読み方の説明（最初の戦闘で 1 回だけ。2026-11-12 売る前の見直し B4。battle-view.js の tipShow）：上のまん中に小さく（下の「○○RPMで まわせ！」の窓とドラムにかけない） */
+.battle-tip { position: absolute; left: 50%; top: 12%; transform: translateX(-50%); width: max-content; max-width: min(60%, 860px); padding: .4em .9em; z-index: 40; cursor: pointer; font-size: clamp(16px, 3.8cqh, 34px); line-height: 1.35; text-align: center; text-wrap: balance; word-break: keep-all; }   /* 1 行ずつ大きく（T6・判断 19b）。折れるときは区切り（空白・読点）で、2 行の長さをそろえる */
+.battle-tip p { margin: 0; }
+.battle-tip .tip-marks { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 1.2em; }
+.battle-tip .tip-marks span { white-space: nowrap; }
+
+/* 健康の注意（2026-11-12 ユーザー判断 3a。app.js の healthNotice）：ほかの窓より上に */
+.health-ask { z-index: 60; }
+.health-ask .box { text-align: center; }
+.health-ask p { line-height: 1.6; text-align: left; }
+
+/* 設定の名前の欄の知らせ（2026-11-11 見直し A6：ゴースト共有で断られる名前） */
+#player-name-note { color: #f3b26b; font-size: 12px; margin: 2px 0 6px; }
+/* 回転数を送らないトレーナーの窓（2026-11-11 売る前の見直し A4）：地名の表示などより前に */
+.end-choice.nocad-ask { z-index: 30; }
+/* 主人公のカードの名前は 1 行に（2026-11-12 窓口：Coming soon の枠の「ワルキュー／レ」が 2 行に折れていた）。幅が足りなければ字を少し詰める */
+.select .hero-card .name { white-space: nowrap; letter-spacing: -0.02em; }
+.select .hero-card.soon .name { font-size: min(18px, 1.05em); }
+/* 知らせ（.hud-note。「トレーナーから値が届いていません…」など、2 行になる）は、パソコンの横長では右の列（負荷の行）の左に出す（2026-11-15 NOZA V の画面：知らせが「負荷 0.0%」に重なっていた。右の列は地図のすぐ下なので上へは動かせない）。スマホの縦・横は重ならないので、そのまま */
+@media (min-width: 601px) and (min-height: 501px) { .hud-note { right: 12%; } }

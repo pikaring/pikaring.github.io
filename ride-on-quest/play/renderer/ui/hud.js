@@ -65,7 +65,8 @@
       q('.hud-tgt').classList.toggle('down', down);   // 下げている間は橙（2026-10-25 ユーザー要望）
     }
     const Un = root.RQ.units;   // 表示の単位（中の値は km・m・km/h のまま）
-    { const dv = Un.distV(d.km || 0, 2); q('.km').textContent = dv >= 10 ? Un.distV(d.km || 0, 1).toFixed(1) : dv.toFixed(2); }   // 10 以上は小数点以下1桁（2026-10-26：KM がドラムに重なった） q('.u-km').textContent = Un.distU().toUpperCase();
+    { const dv = Un.distV(d.km || 0, 2); q('.km').textContent = dv >= 10 ? Un.distV(d.km || 0, 1).toFixed(1) : dv.toFixed(2); }   // 10 以上は小数点以下1桁（2026-10-26：KM がドラムに重なった）
+    { const u = Un.distU().toUpperCase(); if (q('.u-km').textContent !== u) q('.u-km').textContent = u; }   // 単位（英語・マイルでは MI。前はコメントの後ろに入っていて動かず、いつも KM だった。2026-11-11 見直し A5）
     q('.cad').textContent = Math.round(d.cad || 0);
     q('.power').textContent = Math.round(d.power || 0);
     q('.hr').hidden = !d.hr;

@@ -23,17 +23,24 @@
     // clients：置き場所のページ（redirect_uri）ごとの OAuth アプリの client_id（公開の値。秘密ではない）。itch の https://itch.io/user/settings/oauth-apps で
     // ユーザーが登録して入れる（docs/monetize-browser.md「itch.io の OAuth アプリの登録」）。空のあいだは、ログインのボタンを出さない（みんな広告あり）
     itch: {
+      // 設定の「itch.io でログイン（購入済みなら広告なし）」を出すか（2026-11-15：発売を見送り、ベータテストをだれでも登録なしで遊べる形にした。まだ売っておらず広告も出していないので、
+      // ベータの人が戸惑わないよう、発売まで出さない）。false のあいだは、ログインの段を作らず、itch にも問い合わせない。発売したら true にして置き直す。client_id（clients）は消さない
+      login: false,
       gameId: 5226429,
       price: '$9.99',
       page: 'https://pikaring.itch.io/ride-on-quest',
       clients: {
-        'https://ride-on-quest.pages.dev/renderer/index.html': '',
-        'https://pikaring.github.io/ride-on-quest/play/renderer/index.html': '',
+        'https://ride-on-quest.pages.dev/renderer/index.html': 'f2fb7d05c47e296ee3d15dee5b9aa72b',
+        'https://pikaring.github.io/ride-on-quest/play/renderer/index.html': '148d67b14faf3a27feaabb12760e6a7d',
       },
     },
     // Google アナリティクス（GA4。2026-11-09 ユーザー判断 53a・54a）：ride-on-qc・作ったもの一覧と同じ測定 ID。本番のゲームの画面にだけ入る（webonly/ga.js）。空なら入れない
     analytics: { id: 'G-3FCFQY4W85' },
     adsense: {
+      // 帯を出すか（2026-11-12 ユーザー判断 T7：「広告の枠はAdSenseから認可が降りるまで出さない」）。false のあいだは、本番のゲームの画面に帯の枠も空きも作らず、
+      // adframe.html も AdSense のスクリプトも読まない（本番に adframe.html を置かず、CSP の frame-src も足さない）。審査に要るもの（AdSense の確認の meta・ads.txt）は残す。
+      // 認可が降りたら true にして、本番を置き直す（npm run web:deploy:prod・npm run web:ghio。docs/monetize-browser.md「認可が降りたら」）。広告の試しの版（adtest。?ad=mock）は、これに関わらず使える
+      show: false,
       client: 'ca-pub-6156358253198578',   // パブリッシャー ID（2026-11-06 ユーザーからもらった）
       // 広告ユニット（ディスプレイ広告。2026-11-06 ユーザーが作った。51b：帯用と隅用の 2 つ）
       band: { slot: '5257458778', w: 728, h: 90 },     // 「RoQウォーミングアップ」：ゲームの画面の外の帯（本番はこれだけ。45a）

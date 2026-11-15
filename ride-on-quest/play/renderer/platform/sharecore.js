@@ -103,7 +103,7 @@
       const base = baseUrl(rawUrl); if (!base || !facts || typeof facts !== 'object') return null;
       try {
         const r = await call(`${base}/report`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(facts) }, REPORT_TIMEOUT_MS);
-        if (r.status === 429) return { limit: true };
+        if (r.status === 429) { let j = null; try { j = await r.json(); } catch (_) { /* 読めなくてよい */ } return j && j.error === 'monthly_limit' ? { limit: true } : null; }   // 全体の 1 日の上限（daily_limit。S1）は「作れませんでした」のほう
         if (r.status !== 200) return null;
         const j = await r.json();
         return j && typeof j.text === 'string' && j.text.trim() ? j.text.trim() : null;

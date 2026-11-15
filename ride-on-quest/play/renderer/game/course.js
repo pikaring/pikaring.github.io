@@ -322,6 +322,11 @@
     if (run.trial) { talks.length = 0; talks.push(home ? 'trialHome' : 'trialGo'); }   // 試練のあとの1戦：女王のひとことだけ（村人の予告なし）。戦いの前のひとことは、クールダウンの始めに（2026-10-28 ユーザー判断）
     run.seg = { type: 'field', label, sec, scenes, talks, final, home, frac: home ? D.ERG_REST : frac };
     run.segNo++;
+    run.field = { t: 0, scene: 0, talk: null, talkIdx: 0, soon: null, talkAt: talkTimes(run) };
+  }
+  // 話す時刻を決める（入りきらなければ run.seg.talks を減らす）。enterField と replanTalks から
+  function talkTimes(run) {
+    const { sec, talks, home } = run.seg;
     // 話す時刻：会話の長さ（1行 TALK_LINE_SEC 秒）を見て、回復の長さの中で話し終えるように置く（2026-10-25：会話が回復の終わりを越えて、旅が延びていた）。
     // 最後の会話（次の戦いの予告など）は回復の終わりに話し終える所、ほかは前から順に。入りきらなければ、まん中の道端の話を減らす
     const durOf = id => { const d = run.talkDefs[id] || T.TALKS[id]; return (d && d.lines ? d.lines.reduce((a, l) => a + pagesOf(run, l), 0) : 3) * T.TALK_LINE_SEC + 2; };   // 1 行が窓いくつ分か（スマホの縦で 3 行を超える文は窓が増える）
@@ -330,8 +335,16 @@
       talks.splice(k > 0 ? k : talks.length - 2, 1);
     }
     const n = talks.length, lastAt = n ? Math.max(0, sec - durOf(talks[n - 1]) - 2) : 0, firstAt = Math.min(sec * 0.06, lastAt);
-    run.field = { t: 0, scene: 0, talk: null, talkIdx: 0, soon: null,
-      talkAt: talks.map((_, k) => (n === 1 ? (run.trial && !home ? Math.min(TRIAL_GO_AT, lastAt) : Math.min(sec * 0.3, lastAt)) : firstAt + (lastAt - firstAt) * k / (n - 1))) };
+    return talks.map((_, k) => (n === 1 ? (run.trial && !home ? Math.min(TRIAL_GO_AT, lastAt) : Math.min(sec * 0.3, lastAt)) : firstAt + (lastAt - firstAt) * k / (n - 1)));
+  }
+  // 画面ができて run.talkPages（話の窓の数）が入ったあとに、今の区間の話す時刻を見積もり直す（field-view.js が呼ぶ）。
+  // 旅のいちばん最初の区間は、画面より先に作るので、1 行 1 窓で見積もっていた（2026-11-10 窓口の読み直し：スマホの縦で、ウォームアップの最後の会話が区間の終わりを越えた）。
+  // まだ 1 つも話していない（予告も出していない）ときだけ
+  function replanTalks(run) {
+    const f = run.field;
+    if (!f || !run.seg || run.seg.type !== 'field' || f.talk || f.soon || f.talkIdx > 0) return false;
+    f.talkAt = talkTimes(run);
+    return true;
   }
 
   function enterBattle(run) {
@@ -635,7 +648,7 @@
 
   const score = run => run.stats.stars * D.STARS.point;   // まとめの点数
 
-  const api = { TRIAL_COOL, TRIAL_SET, createTrialRun, outline, setKind, fitSet, SHORT, MIN_BATTLE, SCENES, score, missionCad, ROUTE, STAGE_NAME, MINUTES, BOSS_BEFORE, DAY_SEC, MISSION_NEED, newProg, progressOf, dayMin, fieldFrac, talkOf, castFoes, practiceSetup, createRun, stepField, nextLine, endHome, skipField, battleSetup, finishBattle, seg, applyEffect };
+  const api = { TRIAL_COOL, TRIAL_SET, createTrialRun, outline, setKind, fitSet, SHORT, MIN_BATTLE, SCENES, score, missionCad, ROUTE, STAGE_NAME, MINUTES, BOSS_BEFORE, DAY_SEC, MISSION_NEED, newProg, progressOf, dayMin, fieldFrac, talkOf, castFoes, practiceSetup, createRun, replanTalks, stepField, nextLine, endHome, skipField, battleSetup, finishBattle, seg, applyEffect };
   if (isNode) module.exports = api;
   else root.RQ.course = api;
 })(typeof window !== 'undefined' ? window : globalThis);

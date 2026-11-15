@@ -456,6 +456,29 @@
         { duration: gone ? 1100 : 1300, easing: 'cubic-bezier(.2,.7,.3,1)', fill: gone ? 'forwards' : 'none' });
     }
 
+    // 戦闘の読み方の説明（2026-11-12 売る前の見直し B4・ユーザー判断 4b。出し方は試走 T6・判断 19b）：一度も戦ったことのない人の、最初のドラムの始まりから。
+    // 3 行を 1 行ずつ、漕ぎながら読める大きな字で順に出す（1 行 TIP_LINE_SEC 秒。3 行で約 14 秒＝最初のドラムの中か、2 つ目にまたがる）。
+    // 前は 3 行を小さい字でまとめて出していて、iPhone の縦で上の文字に重なり読めなかった（ユーザー「最初の戦闘の説明は上の文字にかぶって、文字も小さいから何が書いてあるのかわからない。」）。
+    // 触る（Enter）とすぐ消える（残りの行も出さない）。一度出したら覚えて、二度と出さない（localStorage rq.battleTipSeen）。
+    // 自動で動かしているとき（navigator.webdriver。撮影・確かめの道具）は出さない（localStorage rq.battleTipTest を 1 にすると出す）
+    const TIP_LINE_SEC = 4.6, TIP_KEYS = ['bt.tip1', 'bt.tip2', 'bt.tip3'], TIP_KEY = 'rq.battleTipSeen';
+    let tipEl = null, tipT = 0, tipI = 0;
+    const tipWanted = () => { try { if (localStorage.getItem(TIP_KEY)) return false; if (navigator.webdriver && localStorage.getItem('rq.battleTipTest') !== '1') return false; return true; } catch (_) { return false; } };
+    const tipClose = () => { if (tipEl) { tipEl.remove(); tipEl = null; } };
+    function tipShow() {
+      try { localStorage.setItem(TIP_KEY, '1'); } catch (_) {}
+      tipEl = U.el('div', 'win battle-tip');
+      tipEl.onclick = tipClose;
+      q('.battle').appendChild(tipEl); tipLine(0);
+    }
+    function tipLine(i) {
+      tipI = i; tipT = TIP_LINE_SEC; tipEl.dataset.line = String(i + 1);
+      const k = TIP_KEYS[i], p = U.el('p');
+      // ▲●▼ の行は、3 つの区切り（全角の空白）でだけ折る（語の途中で折れないように。2026-11-12 窓口 差し戻し 1）
+      if (k === 'bt.tip2') { p.className = 'tip-marks'; for (const part of t(k).split('　')) { const sp = U.el('span'); sp.textContent = part; p.appendChild(sp); } }
+      else p.textContent = t(k);
+      tipEl.replaceChildren(p);
+    }
     function onEvents(evs) {
       for (const e of evs) {
         if (e.type === 'wave') {   // 次のウェーブ（連戦）。間を空けずに次の敵が出る
@@ -466,6 +489,7 @@
           waveWait = wait;
           waveAt = Date.now() + wait + 900;   // 敵が出て、名前を読めてから 3・2・1
         } else if (e.type === 'reel') {
+          if (e.slot === 0 && tipWanted()) tipShow();   // 最初のドラム（B4）
           const st = e.steps, text = e.finish ? t('bt.finish', { cad: e.cad }) : st && st.length > 1 ? t('bt.spinSteps', { cad: e.cad, hi: st[0][0], lo: st[1][0] }) : t('bt.spin', { cad: e.cad });
           // 「まわせ」は 3・2・1 の「3」と同時に出す（count の 3）。演出が「3」より長いときは、3・2・1 と判定の始まりを遅らせる
           goText = text;
@@ -640,8 +664,10 @@
         if (root.RQ.sfx) root.RQ.sfx.battle(b, evs, null, 0, root.RQ.music);
         return true;
       },
+      key(e) { if (tipEl && (e.key === 'Enter' || e.key === ' ')) { tipClose(); e.preventDefault && e.preventDefault(); } },
       tick(dt) {
-        if (ended) return;
+        if (ended) { tipClose(); return; }
+        if (tipEl && (tipT -= dt) <= 0) { if (tipI + 1 < TIP_KEYS.length) tipLine(tipI + 1); else tipClose(); }
         sec += dt;
         b.ftp = U.ftp();   // FTP は戦闘の途中でも変えられる
         const evs = BT.step(b, dt, { power: S.power, cad: S.cad, erg: S.erg });

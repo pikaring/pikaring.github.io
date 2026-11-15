@@ -55,7 +55,7 @@
       storage.setItem(`${KEY}.c${full}`, JSON.stringify(packSamples(rec.samples, rec.t0, full * CHUNK, n)));
       const { rec: _r, run, ...rest } = st;
       storage.setItem(KEY, JSON.stringify({ v: V, at: st.at || Date.now(), n, chunks: full + 1,
-        rec: { t0: rec.t0, pauseMs: rec.pauseMs, dist: rec.dist, date: +rec.date, acc: rec.acc }, run: packRun(run), ...rest }));
+        rec: { t0: rec.t0, pauseMs: rec.pauseMs, dist: rec.dist, date: +rec.date, acc: rec.acc, ghostFrom: rec.ghostFrom || 0, sim: !!rec.sim }, run: packRun(run), ...rest }));
       return true;
     } catch (e) { return false; }   // 上限（QuotaExceededError）など。走りは止めない
   }
@@ -70,6 +70,8 @@
     try { for (let i = 0; i < o.chunks; i++) unpackSamples(JSON.parse(storage.getItem(`${KEY}.c${i}`) || 'null'), o.rec.t0, samples); } catch (e) { return null; }
     if (samples.length < Math.min(o.n, MIN_SAMPLES)) return null;   // 塊が欠けている
     const rec = { samples: samples.slice(0, o.n), acc: o.rec.acc || { p: 0, c: 0, hr: 0, s: 0, n: 0 }, dist: o.rec.dist, date: new Date(o.rec.date), t0: o.rec.t0, pauseMs: o.rec.pauseMs || 0 };
+    if (o.rec.sim) rec.sim = true;   // つながずに試すの走り（きつさを聞かない。app.js の feelWorth）
+    if (o.rec.ghostFrom > 0) rec.ghostFrom = Math.min(o.rec.ghostFrom, rec.samples.length);   // コースを替えた所（app.js の switchCourse）。ゴーストはここから先で作る
     return { ...o, rec };
   }
   // 聞く値うちがあるか（短すぎる走りは聞かずに捨てる）
@@ -94,7 +96,16 @@
     return rec;
   }
 
-  const api = { KEY, CHUNK, MAX_AGE_MS, MIN_SAMPLES, packSamples, unpackSamples, packRun, unpackRun, save, load, clear, worthAsking, canContinue, bridgeGap };
+  // まとめのあとの保存（2026-11-11 見直し A1）：FIT を書けたら（save が成り立ったら）控えを消す。失敗したら控えは残す（次に開いたとき「ここまでを保存する」でやり直せる）。
+  // t0：その走りの始まり。控えが別の走りに替わっていたら（保存の途中で次の走りを始めた）、消さない。返り値：{ ok, r（save の返り値）| error }
+  async function saveThenClear(storage, t0, save) {
+    let r;
+    try { r = await save(); } catch (e) { return { ok: false, error: (e && e.message) || String(e) }; }
+    try { const o = JSON.parse(storage.getItem(KEY) || 'null'); if (o && o.rec && o.rec.t0 === t0) clear(storage); } catch (e) { /* 読めない localStorage は何もしない */ }
+    return { ok: true, r };
+  }
+
+  const api = { KEY, saveThenClear, CHUNK, MAX_AGE_MS, MIN_SAMPLES, packSamples, unpackSamples, packRun, unpackRun, save, load, clear, worthAsking, canContinue, bridgeGap };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else (root.RQ = root.RQ || {}).resume = api;
 })(typeof window !== 'undefined' ? window : globalThis);

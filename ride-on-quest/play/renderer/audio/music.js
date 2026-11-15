@@ -148,7 +148,7 @@
       },
       pump,
       // 裏から戻って AudioContext を再開したあと：録音の曲を今の位置から鳴らし直す（止まったままの音源を作り直す。一時停止の間はそのまま）
-      revive() { if (!paused && cur && cur.rec) { cur.h.pause(); cur.h.resume(); } pump(); },
+      revive() { if (!paused && cur && cur.rec && !cur.h.ended()) { cur.h.pause(); cur.h.resume(); } pump(); },   // 鳴り終わった 1 回だけの曲は鳴らし直さない（2026-11-10）
       current: () => (cur ? cur.id : null),
       wanted: () => want,
       // 今の曲名（画面に出す。SHOW_TITLE）。鳴っていなければ ''

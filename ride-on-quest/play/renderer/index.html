@@ -4,7 +4,7 @@
   <meta name="google-adsense-account" content="ca-pub-6156358253198578">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https://www.googletagmanager.com https://*.google-analytics.com; style-src 'self'; script-src 'self' https://www.googletagmanager.com; media-src 'self'; connect-src 'self' https://api.itch.io https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com https://ride-on-quest-ghosts.pikaring-0e1.workers.dev http://localhost:* http://127.0.0.1:*; frame-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https://www.googletagmanager.com https://*.google-analytics.com; style-src 'self'; script-src 'self' https://www.googletagmanager.com; media-src 'self'; connect-src 'self' https://api.itch.io https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com https://ride-on-quest-ghosts.pikaring-0e1.workers.dev http://localhost:* http://127.0.0.1:*">
 <title>Ride on Quest 〜そして伝説のライダーへ〜</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="phone.css">
@@ -32,7 +32,8 @@
 <!-- つなげないブラウザ（iPad・iPhone の Safari・Chrome、Firefox など）の案内。ブラウザ版だけ web.js が出す（Electron では出さない） -->
 <div id="web-note" hidden><span id="web-note-text">このブラウザはトレーナーにつなげません（つながずに試すモードは遊べます）。パソコンの Chrome・Edge、Android の Chrome、iPhone・iPad の Bluefy（無料のブラウザ）でつなげます。</span><button id="web-note-x" data-i18n-title="web.close" title="閉じる">×</button></div>
 
-<div id="stage"><main id="screen"></main><div id="hud" hidden></div></div>
+<div id="stage"><main id="screen"></main><div id="hud" hidden></div><div id="boot-loading" class="boot-loading">読み込み中… / Loading…</div></div>
+<!-- ↑ 最初の読み込みの間、黒い画面だけにならないように（2026-11-12 売る前の見直し B5）。ゲームの JS が動いたら消す。見た目は style.css の .boot-loading（style 属性は CSP で効かない） -->
 
 <section id="sim" class="sim">
   <label><span data-i18n="sim.power">パワー</span> <input id="sim-p" type="range" min="0" max="500" step="5" value="120"> <output id="sim-pv">120 W</output></label>
@@ -47,11 +48,13 @@
     <label><span data-i18n="set.units">単位</span> <select id="units"><option data-i18n="set.units.metric" value="metric">km・m・kg</option><option data-i18n="set.units.imperial" value="imperial">mi・ft・lb</option></select></label>
     <label><span data-i18n="set.mass">体重（あなたの体重。自転車の分は自動で足します）</span> <input id="mass" type="number" min="25" max="330" step="1" value="75"> <span id="mass-u">kg</span></label>
     <label><span data-i18n="set.name">名前（ゴーストの頭の上に出ます）</span> <input id="player-name" type="text" maxlength="8" placeholder="旅人" data-i18n-ph="set.namePh" size="10"></label>
+    <p id="player-name-note" class="hint warn" hidden></p>
     <h2 data-i18n="set.share">ゴーストの共有</h2>
     <label><span data-i18n="set.shareUrl">サーバーの URL</span> <input id="share-url" type="text" placeholder="空なら共有しない" data-i18n-ph="set.shareUrlPh" size="34" spellcheck="false"></label>
     <label><input id="share-auto" type="checkbox" checked> <span data-i18n="set.shareAuto">走り終えたら自動で上げる</span></label>
     <p data-i18n="set.shareHint" class="hint">走った道の記録（名前・主人公・コース・道の位置）を、同じサーバーを使う人どうしで見せ合います。ゴーストの共有では、パワーと心拍は送りません。冒険記と月のレポートを作るときだけ、その数値を送ります。冒険記と月のレポートの A では、送った数値はサーバーに残しません。月のレポートの B を選んだ人は、1 回分のまとめをサーバーに残します。URL が空なら何も送りません。</p>
     <button data-i18n="set.shareRevoke" id="share-revoke">自分が上げた記録をすべて取り消す</button> <span id="share-note" class="hint"></span>
+    <p id="self-ghosts" class="hint"></p>
     <h2 data-i18n="set.report">月のレポート（試作）</h2>
     <label><span data-i18n="set.reportMode">走りの数値の置き場所</span> <select id="report-mode"><option data-i18n="set.reportLocal" value="local">このパソコンだけ（A）</option><option data-i18n="set.reportServer" value="server">サーバーにも残す（B）</option></select></label>
     <p data-i18n="set.reportHint" class="hint">走りごとのパワーの最高値・ゾーンの時間・心拍のまとめから、1か月の手紙を Claude が書きます（上の「サーバーの URL」を使います）。A は数値をこのパソコンだけに残し、レポートを作るときだけ、月のまとめを送ります。B は走るたびに数値をサーバーにも残します（別のパソコンでも作れます）。1秒ごとの記録は、どちらも送りません。</p>
@@ -69,6 +72,7 @@
     <p data-i18n="set.effectHint" class="hint">島の坂の勾配を、トレーナーにどれだけ送るか。速さと標高は本物の勾配で計算します（Zwift の「トレーナーの難易度」と同じ考え方）。</p>
     <label><span data-i18n="set.dots">3D のドット感（フリーライド）</span> <select id="dots"><option data-i18n="set.dots.0" value="0">なし</option><option data-i18n="set.dots.540" value="540">弱め（高さ540ドットで描く）</option><option data-i18n="set.dots.360" value="360">強め（360ドット）</option></select></label>
     <label><span data-i18n="set.gfx">画面の重さ</span> <select id="gfx"><option data-i18n="set.gfx.normal" value="normal">ふつう</option><option data-i18n="set.gfx.light" value="light">軽い（タブレット向け。3D を細かく描かない）</option></select></label>
+    <label><span data-i18n="set.hero3d">主人公の表示</span> <select id="hero3d-sel"><option data-i18n="set.hero3d.on" value="3d">3D</option><option data-i18n="set.hero3d.off" value="2d">絵（軽い）</option></select></label>
     <label><input id="bgm-on" type="checkbox" checked> <span data-i18n="set.bgm">BGM　音量</span> <input id="bgm-vol" type="range" min="0" max="100" step="5" value="70"> <output id="bgm-vol-v">70 %</output></label>
     <p data-i18n="set.bgmOtherApp" class="hint">ほかのアプリ（Spotify・ミュージックなど）の音楽を聞きながら遊ぶときは、BGM をオフに。止まるときは効果音もオフに。</p>
     <label><input id="sfx-on" type="checkbox" checked> <span data-i18n="set.sfx">効果音　音量</span> <input id="sfx-vol" type="range" min="0" max="100" step="5" value="80"> <output id="sfx-vol-v">80 %</output></label>
@@ -84,8 +88,10 @@
     <button data-i18n="set.backupExport" id="backup-export">記録を書き出す</button> <button data-i18n="set.backupImport" id="backup-import">記録を読み込む</button> <span id="backup-note" class="hint"></span>
     <input id="backup-file" type="file" accept=".json,application/json" hidden>
     <h2 data-i18n="set.btlog">Bluetooth の記録（不具合を調べる）</h2>
-    <p data-i18n="set.btlogHint" class="hint">トレーナー・心拍ベルト・パワーメーターから届いた値と、送った負荷を、ページを開いてからずっと記録しています。走ったあとにここで保存し、そのファイルを送ってください。</p>
-    <button data-i18n="set.btlogSave" id="btlog-save">Bluetooth の記録を保存</button> <span id="btlog-note" class="hint"></span>
+    <p data-i18n="set.btlogHint" class="hint">トレーナー・心拍ベルト・パワーメーターから届いた値と、送った負荷を、ページを開いてからずっと記録しています。走ったあとにここで保存しておき、「不具合の報告」のフォームで知らせてください（ファイルの送り方は、返事でお知らせします）。</p>
+    <button data-i18n="set.btlogSave" id="btlog-save">Bluetooth の記録を保存</button> <button data-i18n="set.reportX" data-page="reportX">不具合の報告（X）</button> <button data-i18n="set.reportForm" data-page="report">不具合の報告（フォーム）</button> <span id="btlog-note" class="hint"></span>
+    <h2 data-i18n="set.about">遊び方・規約</h2>
+    <div class="page-links"><button data-i18n="set.guide" data-page="guide">遊び方（戦闘のしくみ）</button> <button data-i18n="set.privacy" data-page="privacy">プライバシーポリシー</button> <button data-i18n="set.terms" data-page="terms">利用規約</button> <button data-i18n="set.reportX" data-page="reportX">不具合の報告（X）</button> <button data-i18n="set.reportForm" data-page="report">不具合の報告（フォーム）</button></div>
     <h2 data-i18n="set.credits">出典・クレジット</h2>
     <ul class="credits hint">
       <li data-i18n="cr.director">総監督：PikaCycling</li>
@@ -97,6 +103,7 @@
       <li data-i18n="cr.fit">FIT の書き出し：fit-file-parser（MIT License）</li>
       <li data-i18n="cr.art">絵：生成 AI（Grok・Gemini）で作成</li>
       <li data-i18n="cr.program">プログラム：生成 AI（Claude Code）で作成</li>
+      <li id="version-tag"></li>
       <li id="build-tag" hidden></li>
     </ul>
     <button data-i18n="set.close" id="settings-close">閉じる</button>
@@ -121,8 +128,6 @@
     <button id="b-erg" hidden></button>
     <button id="b-course" hidden></button>
     <button data-i18n="pause.cal" id="b-pause-cal">トレーナーを校正（スピンダウン）</button>
-    <button id="b-hour"></button>
-    <button id="b-hero3d"></button>
   </div>
 </div>
 
@@ -162,6 +167,7 @@
 <script src="game/npctalk.js"></script>
 <script src="game/course.js"></script>
 <script src="game/resume.js"></script>
+<script src="game/namecheck.js"></script>
 <script src="game/trial.js"></script>
 <script src="game/training.js"></script>
 <script src="game/storyfacts.js"></script>
@@ -192,6 +198,7 @@
 <script src="platform/backup.js"></script>
 <script src="platform/snapshot.js"></script>
 <script src="platform/zip.js"></script>
+<script src="platform/pages.js"></script>
 <script src="platform/electron.js"></script>
 <script src="platform/web.js"></script>
 <script src="i18n/names.js"></script>
@@ -239,6 +246,7 @@
 <script src="audio/music.js"></script>
 <script src="audio/sfx.js"></script>
 <script src="build-info.js"></script>
+<script src="version.js"></script>
 <script src="monetize-config.js"></script>
 <script src="itch.js"></script>
 <script src="adsize.js"></script>

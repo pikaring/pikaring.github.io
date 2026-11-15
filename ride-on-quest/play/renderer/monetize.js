@@ -22,10 +22,10 @@
       return { id: it.id, text: it.name, href: u.toString() };
     }).filter(Boolean);
   }
-  // 帯の iframe の URL（出さないときは null）。size：webonly/adsize.js の bandSize（無ければパソコンの 728×90）
+  // 帯の iframe の URL（出さないときは null。adsense.show が false のあいだも＝AdSense の認可が降りるまで。2026-11-12 T7）。size：webonly/adsize.js の bandSize（無ければパソコンの 728×90）
   function adframeSrc(cfg, base = '../adframe.html', size = { w: 728, h: 90, unit: 'band' }) {
     const s = cfg && cfg.adsense, b = s && s[size.unit];   // 本番は帯の広告ユニットだけ（隅の corner は使わない。45a）。スマホは bandPhone
-    if (!s || !b || !/^ca-pub-\d{10,20}$/.test(String(s.client || '')) || !/^\d{6,20}$/.test(String(b.slot || ''))) return null;
+    if (!s || s.show === false || !b || !/^ca-pub-\d{10,20}$/.test(String(s.client || '')) || !/^\d{6,20}$/.test(String(b.slot || ''))) return null;
     // r=1：レスポンシブの広告ユニット（bandPhone）。adframe.html が ins を display:block で、決めた大きさにして出す（data-ad-format・data-full-width-responsive は付けない）
     return base + '?' + new URLSearchParams({ client: s.client, slot: b.slot, w: size.w, h: size.h, ...(size.unit === 'bandPhone' ? { r: '1' } : {}) }).toString();
   }

@@ -21,8 +21,10 @@
       <div class="report">
         <div class="report-head"><div class="brand"><img class="logo-sm" src="${U.A}ui/logo.webp" alt="Ride on Quest"><div class="subtitle-sm">${t('sum.subtitle')}</div></div><div class="grow"><h2>${o.title}</h2><div class="sub">${o.sub}</div></div>
           <div class="report-buttons"><button class="shot">${t('sum.shot')}</button><button class="back">${t('practice.select')}</button></div></div>
+        <div class="dl-top" data-noshot hidden><button class="dl-btn"></button><span class="dl-msg"></span></div>
+        <div class="copy-top" data-noshot><span class="copy-note"></span></div>
         <div class="tiles">${tiles.map(([k, v, u]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}<small>${u}</small></div></div>`).join('')}</div>
-        <div class="peaks">${peaks}${hr}　FTP <b>${o.ftp} W</b>${o.rider ? `（${(o.ftp / o.rider).toFixed(2)} W/kg）` : ''}</div>
+        <div class="peaks">${peaks}${hr}　FTP <b>${o.ftp} W</b>${o.rider ? t('ui.paren', { x: `${(o.ftp / o.rider).toFixed(2)} W/kg` }) : ''}</div>
         <div class="charts">
           <div class="chart-box"><div class="chart-title">${t('sum.powerChart')}<span class="key"><i class="band"></i>${t('sum.inBattle')}</span><span class="key"><i class="ftp"></i>FTP</span></div>
             <div class="chart"><canvas></canvas><div class="tip" hidden></div></div></div>
@@ -44,7 +46,7 @@
     // ゾーン：横棒（値は棒の先に。色は段階、文字は文字の色）
     const maxZ = Math.max(1, ...r.zones.map(z => z.sec));
     q('.zones').innerHTML = r.zones.map((z, i) => {
-      const range = z.hiW == null ? `${z.loW} W〜` : `${z.loW}〜${z.hiW} W`;
+      const range = z.hiW == null ? t('ui.from', { lo: `${z.loW} W` }) : t('ui.range', { lo: z.loW, hi: `${z.hiW} W` });   // 英語の画面では全角の「〜」を使わない（売る前の見直し）
       const pct = r.sec ? Math.round(z.sec / r.sec * 100) : 0;
       return `<div class="zrow"><div class="zname">${t(`sum.zone${i + 1}`)}<small>${range}</small></div>
         <div class="zbar"><i data-w="${z.sec / maxZ * 100}" data-c="${ZONE_COLORS[i]}"></i><span>${mm(z.sec)}（${pct}%）</span></div></div>`;
@@ -139,25 +141,49 @@
     // タイトルと説明は別々の欄に貼るので、コピーも分ける
     // text は文字列か、押したときに文字列を返す関数（説明は、冒険記が届いたら差し替わるので、押したときの中身を使う）
     const copyBtn = (label, text) => { const b = U.el('button'); b.textContent = label; b.onclick = () => { RQ.platform.copyText(typeof text === 'function' ? text() : text); b.textContent = label + ' ✓'; setTimeout(() => { b.textContent = label; }, 1500); }; return b; };
+    // タイトルと説明のコピーは、まとめの上に（2026-11-15 試走 U6：ユーザー「FITファイルを上げてもストラバに反映されないから、タイトルをコピーと説明をコピーは上にないとだめ。」）。
+    // Strava は FIT を上げてもタイトルと説明が入らないので、手で貼るための 2 つ。開いてすぐ見える所（iPhone の「記録をダウンロード」の段のすぐ下）。まとめの画像には入れない（data-noshot）
+    { const row = q('.copy-top'), [title0] = (o.stravaText || '').split('\n');
+      q('.copy-note').textContent = t('sum.copyNote');
+      row.appendChild(copyBtn(t('sum.copyTitle'), () => (o.stravaText || '').split('\n')[0] || title0)); row.appendChild(copyBtn(t('sum.copyDesc'), descNow)); }
+    // 保存に失敗したとき：「もう一度保存」（r.retry は app.js が渡す。2026-11-11 見直し A1：前は文が出るだけで、走りを保存し直せなかった）
+    function retryBtn(row, r) {
+      if (!r || typeof r.retry !== 'function') return;
+      const b = U.el('button', 'strava'); b.textContent = t('sum.retry');
+      b.onclick = () => { b.disabled = true; row.querySelectorAll('button').forEach(x => { if (x !== b) x.remove(); }); b.remove(); q('.fit-msg').textContent = t('sum.saving'); r.retry(); };
+      row.appendChild(b);
+    }
     // ブラウザ版：FIT・道中の写真・まとめの画像を1つの zip でダウンロードした結果（app.js が呼ぶ。2026-10-22 ユーザー要望）
+    // iPhone・iPad（2026-11-12 試走 判断 17a）：まとめの上に大きな「記録をダウンロード」。押すまで「まだ保存していません」。
+    // r.manual：押す前（r.save で保存）。r.error：失敗（共有の窓を閉じた 'cancelled' は失敗と書かず、押す前に戻す）。保存できたら上は「保存しました」
+    function manualTop(r) {
+      const top = q('.dl-top'), btn = q('.dl-btn'), msg = q('.dl-msg'); if (!top) return;
+      top.hidden = false;
+      if (r.manual) {
+        btn.hidden = false; btn.disabled = false; btn.textContent = t('sum.dlRecord');
+        msg.textContent = r.error && r.error !== 'cancelled' ? t('sum.dlFailed') + ': ' + r.error + '　' + t('sum.notSaved') : t('sum.notSaved');
+        top.classList.remove('done');
+        btn.onclick = () => { btn.disabled = true; msg.textContent = t('sum.saving'); r.save(); };
+      } else { btn.hidden = true; msg.textContent = t('sum.saved'); top.classList.add('done'); }
+    }
     function setBundle(r) {
+      if (r && r.manual) return manualTop(r);
+      if (r && !r.error && !q('.dl-top').hidden) manualTop(r);
       const row = q('.fit-row'), msg = q('.fit-msg'); if (!row || !msg) return; row.hidden = false;   // 保存が終わる前に、まとめの画面を閉じていた
-      if (!r || r.error) { msg.textContent = t('sum.dlFailed') + (r && r.error ? ': ' + r.error : ''); return; }
-      const parts = [r.fit ? 'FIT' : null, r.count ? t('sum.photosN', { n: r.count }) : null, t('sum.reportImg')].filter(Boolean).join(t('sum.sep'));
+      if (!r || r.error) { msg.textContent = t('sum.dlFailed') + (r && r.error ? ': ' + r.error : '') + '　'; retryBtn(row, r); return; }
+      const parts = [r.fit ? 'FIT' : null, r.count ? t('sum.photosN', { n: r.count }) : null, r.report === false ? null : t('sum.reportImg')].filter(Boolean).join(t('sum.sep'));
       const said = t('sum.zipDone', { parts, name: r.name }) + '　';
       msg.textContent = said;
       const again = U.el('button'); again.textContent = t('sum.again'); again.onclick = () => r.again();
-      const [title] = (o.stravaText || '').split('\n');
-      const copyTitle = copyBtn(t('sum.copyTitle'), title), copyDesc = copyBtn(t('sum.copyDesc'), descNow);
       const btns = [again];
       if (r.fit) {
         const up = U.el('button', 'strava'); up.textContent = t('sum.strava');
         up.onclick = async () => {
           await RQ.platform.stravaUpload(r.name, o.stravaText);
           msg.textContent = t('sum.stravaZip', { name: r.name, fit: r.fit, kind: KIND_NOTE, photos: r.count ? t('sum.zipPhotos') : t('sum.zipReport') }) + '　';
-          [again, up, copyTitle, copyDesc].forEach(b => row.appendChild(b));   // ボタンは文の下に1列（2026-10-26）
+          [again, up].forEach(b => row.appendChild(b));   // ボタンは文の下に1列（2026-10-26）。タイトル・説明のコピーは上の段（U6）
         };
-        btns.push(up, copyTitle, copyDesc);
+        btns.push(up);
       }
       btns.forEach(b => row.appendChild(b));
     }
@@ -170,7 +196,7 @@
         dl.onclick = () => { dl.disabled = true; r.download().then(file => { dl.remove(); setFit({ file }); }, e => { dl.remove(); setFit({ error: e.message }); }); };
         row.appendChild(dl); return;
       }
-      if (!r.file) { msg.textContent = t('sum.fitFailed', { msg: r.error }); return; }
+      if (!r.file) { msg.textContent = t('sum.fitFailed', { msg: r.error }) + '　'; retryBtn(row, r); return; }
       msg.textContent = t('sum.fitSaved', { word: savedWord, file: r.file }) + '　';
       const up = U.el('button', 'strava'); up.textContent = t('sum.strava');
       up.onclick = async () => {
@@ -179,12 +205,10 @@
           ? (web ? t('sum.photoNoteWeb', { n: photos.count, name: photos.name }) : t('sum.photoNoteApp', { n: photos.count }))
           : png ? (web ? t('sum.pngNoteWeb', { png }) : t('sum.pngNoteApp')) : '';
         msg.textContent = (web ? t('sum.stravaWeb', { file: r.file, kind: KIND_NOTE, photo: photoNote }) : t('sum.stravaApp', { kind: KIND_NOTE, photo: photoNote })) + '　';
-        row.appendChild(up); if (P.canShowFile) row.appendChild(open); row.appendChild(copyTitle); row.appendChild(copyDesc);   // ボタンは文の下に1列（2026-10-26）
+        row.appendChild(up); if (P.canShowFile) row.appendChild(open);   // ボタンは文の下に1列（2026-10-26）。コピーは上の段（U6）
       };
       const open = U.el('button'); open.textContent = t('sum.openFolder'); open.onclick = () => RQ.platform.showFile(r.file);
-      const [title] = (o.stravaText || '').split('\n');
-      const copyTitle = copyBtn(t('sum.copyTitle'), title), copyDesc = copyBtn(t('sum.copyDesc'), descNow);
-      row.appendChild(up); if (P.canShowFile) row.appendChild(open); row.appendChild(copyTitle); row.appendChild(copyDesc);
+      row.appendChild(up); if (P.canShowFile) row.appendChild(open);
     }
     // 道中の写真の保存の結果（app.js が呼ぶ）
     let photos = null;   // 道中の写真の保存の結果（Strava の案内で使う）

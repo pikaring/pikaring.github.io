@@ -63,6 +63,7 @@
       try { return U.talkPages(box.querySelector('.text'), quoted(who, text)).length; }
       finally { if (tmp) tmp.remove(); else if (was) { box.hidden = true; box.style.visibility = ''; } }
     };
+    C.replanTalks(run);   // 旅のいちばん最初の区間は画面より先に作るので、窓の数を測れるようになったここで、話す時刻を見積もり直す（course.js）
     function showLine() {
       const ft = run.field && run.field.talk; if (!ft) return;   // 早送りでは、同じ回の中で回復が終わっていることがある
       const talk = C.talkOf(run, ft.id), [who, text] = talk.lines[ft.line];
@@ -132,6 +133,8 @@
       if (placeT > 0 && (placeT -= dt) <= 0) q('.place').classList.remove('on');
     }
 
+    // 会話の途中から始まる画面（読み直したあとの「続きから走る」。2026-11-10 判断 85B）：窓は talkStart でしか出ないので、今の行から窓を出し直す
+    if (run.field && run.field.talk) { const ft = run.field.talk; onEvents([{ type: 'talkStart', id: ft.id, talk: C.talkOf(run, ft.id) }]); }
     draw(0, false);
     return {
       kind: 'field',

@@ -4,6 +4,7 @@
   const P = root.RQ.protocol, U = P.UUID, t = (k, v) => (root.RQ.i18n ? root.RQ.i18n.t(k, v) : k);
   const S = {
     src: 'none',            // 'none' | 'ble' | 'sim'
+    noCad: false,           // つないだトレーナーが回転数を送ってこない（A4。noCadCheck）
     power: 0, cad: 0, hr: null,
     grade: 0,               // 送りたい勾配（0.05 = 5%）
     erg: null,              // 目標パワー（W）。null なら勾配を送る
@@ -22,6 +23,16 @@
     sim: { power: 120, cad: 85, sprint: false },
   };
   let ftmsCP = null, fecSend = null, gatt = null, cpNeedControl = true, trDev = null;
+  /* 目標の命令を「制御権がない」（0x05）で断る機種（2026-11-15 Xplova NOZA V の記録：制御権 0x00 は毎回成功なのに、勾配 0x11 が毎回 80 11 05。
+     1 秒ごとに「取り直す → 送る → 断られる」をくり返し、Indoor Bike Data も最初の 1 回のあと届かなかった）：
+     ・制御権を取った直後なのに断られたら、「開始・再開」（0x07）を 1 回だけ送ってから送り直す（FTMS では、始める前は目標を受けない機種がある）。
+       ELITE SUITO は 0x07 に返事をせず止まった（2026-10-20）ので、いつもは送らない。Suito は目標を断らないので、ここには来ない
+     ・それでも断られ続けたら（REFUSE_MAX 回）、毎秒たたくのをやめて REFUSE_WAIT ごとに試し、「このトレーナーは負荷の命令を受けつけません」を出す。パワー・回転数は届く範囲で使う */
+  const REFUSE_MAX = 3, REFUSE_WAIT = 30000;
+  let ctrlOkAt = 0, startSent = false, refusals = 0, refuseUntil = 0;
+  // Indoor Bike Data が届かない機種（同じ記録）：Cycling Power（0x1818）も持っていれば、そちらの通知でパワー・回転数を補う
+  const IBD_SILENT_MS = 5000;
+  let trG = null, trSvs = [], ibdN = 0, ibdAt = 0, openedAt = 0, cpsTried = false;
   let hrStrap = null, hrDev = null, pmDev = null;   // 別につないだ心拍ベルト（gatt）。つながっている間は、トレーナーの心拍より優先する
   // パワーメーター（Cycling Power 0x1818。トレーナーとは別に1台。2026-10-24 ユーザー判断）。つながっている間は、パワーと回転数をこちらから取る
   // （回転数を送らない機種なら、回転数はトレーナーから）。tr：トレーナーの値、pm：パワーメーターの値
@@ -39,8 +50,20 @@
     const v = cadHist.map(x => x[1]).sort((a, b) => a - b), n = v.length;
     return n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
   }
+  // 回転数を送らないトレーナー（2026-11-11 売る前の見直し A4）：つないでから、届いたパワーが NOCAD_W 以上なのに回転数が一度も届かない（欄が無い・0 のまま）状態が
+  // NOCAD_MS 続いたら S.noCad（HUD の注意と、つなぐたびに 1 回の窓。app.js）。回転数が一度でも届いたら出さない。足が止まっていればパワーは 0 とみなす決まり（pedalPower）は変えない
+  const NOCAD_W = 30, NOCAD_MS = 8000;
+  let cadSeen = false, noCadSince = 0;
+  function noCadCheck(rawP, rawC, now = performance.now()) {
+    if (S.src !== 'ble') return;
+    if (rawC > 0) { cadSeen = true; noCadSince = 0; if (S.noCad) { S.noCad = false; blogEvent('cadenceBack'); } return; }
+    if (cadSeen) return;
+    if (rawP >= NOCAD_W) { if (!noCadSince) noCadSince = now; if (!S.noCad && now - noCadSince >= NOCAD_MS) { S.noCad = true; blogEvent('noCadence'); } }
+    else noCadSince = 0;
+  }
   function mix() {
     const raw = pm && pm.cad != null ? pm.cad : tr.cad;
+    noCadCheck(pm ? pm.power : tr.power, raw);
     S.cadRaw = raw; S.cad = smoothCad(raw);
     S.power = P.pedalPower(pm ? pm.power : tr.power, S.cad);   // 足が止まっていればパワーは 0（表示・物理・記録とも。protocol.js の pedalPower）
   }
@@ -132,6 +155,7 @@
           catch (e) { why.push(nm + ': ' + (e.name || '') + ' ' + e.message); }
         }
         if (!svs.length) throw new Error(g.connected ? t('tr.noService', { why: why.join(' / ') }) : t('tr.droppedAtOnce'));
+        blogEvent('services', [[U.FTMS, 'FTMS'], [U.TFEC, 'FE-C'], [U.CPS, 'CPS'], [U.HRS, 'HRS']].filter(([u]) => svs.includes(BluetoothUUID.getService(u))).map(x => x[1]).join(',') + (why.length ? ' / なし：' + why.join(' / ').slice(0, 300) : ''));   // 見つかったサービス（2026-11-15 NOZA V の記録に無かった）
         return { g, svs };
       } catch (e) { err = e; console.warn(e); try { dev.gatt.disconnect(); } catch (_) {} await sleep(800 * (k + 1)); }
     }
@@ -196,6 +220,7 @@
       await openTrainer(dev);
     } catch (e) {
       if (wasDev && still()) { setConn(was.msg, was.cls); return; }
+      if (P.cancelled(e)) { setConn(t('tr.cancelled')); return; }   // 窓を閉じただけ（売る前の見直し B6）
       setConn(t('tr.failed', { msg: e.message }), 'ng');
     }
   }
@@ -205,10 +230,12 @@
     const { g, svs } = await gattOpen(dev); gatt = g;
     const has = u => svs.includes(BluetoothUUID.getService(u));
     ftmsCP = null; fecSend = null; S.canLoad = false; cpNeedControl = true; cpWait = null; cpChain = Promise.resolve();
+    ctrlOkAt = 0; startSent = false; refusals = 0; refuseUntil = 0; S.loadRefused = false; trG = g; trSvs = svs; ibdN = 0; ibdAt = 0; openedAt = performance.now(); cpsTried = false;
     if (has(U.FTMS)) {
       const sv = await T(g.getPrimaryService(U.FTMS), 5000, t('tr.open', { nm: 'FTMS' })), ibd = await T(sv.getCharacteristic(U.IBD), 5000, t('tr.open', { nm: 'Indoor Bike Data' }));
-      listen(ibd, e => { const r = P.parseIBD(e.target.value); if (r.speed != null) S.speed = r.speed; if (r.power != null) tr.power = Math.max(0, r.power); if (r.cad != null) tr.cad = r.cad; if (r.hr && !hrStrap) S.hr = r.hr; mix(); emit(); }, 'ibd');
-      await T(ibd.startNotifications(), 8000, t('tr.powerNotify')); S.proto = 'FTMS';
+      listen(ibd, e => { const r = P.parseIBD(e.target.value); if (r.speed != null) S.speed = r.speed; if (r.power != null) tr.power = Math.max(0, r.power); if (r.cad != null) tr.cad = r.cad; if (r.hr && !hrStrap) S.hr = r.hr; ibdN++; ibdAt = performance.now(); mix(); emit(); }, 'ibd');
+      try { await T(ibd.startNotifications(), 8000, t('tr.powerNotify')); blogEvent('ibdNotify', 'ok'); } catch (e) { blogEvent('ibdNotify', 'fail ' + e.message); throw e; }
+      S.proto = 'FTMS';
       // 負荷の口（Control Point）。どこで失敗したかを残し、口さえ開ければ負荷は送ってみる（制御権は送るときに取り直す）
       let cp = null;
       try { cp = await T(sv.getCharacteristic(U.CP), 5000, t('tr.cpOpen')); }
@@ -221,11 +248,9 @@
           if (r.op === 0x07) return;   // 「開始」は要らない機種があり、失敗と返ってきても負荷は送れる（ELITE SUITO など）
           if (r.op === 0x13) { blogEvent('cal', 'reply ' + (r.ok ? `speedUp ${r.lo}-${r.hi}` : r.text)); S.cal = r.ok ? { ...S.cal, phase: 'speedUp', lo: r.lo || 0, hi: r.hi || 0 } : { ...S.cal, phase: 'error', msg: r.text }; emit(); return; }   // 補正の返事
           if (!r.ok) { S.loadNote = t('tr.replyNote', { reply: t('tr.reply'), op: r.opName, text: r.text }); if (r.result === 5) cpNeedControl = true; emit(); }
-          else { if (r.op === 0x00) cpNeedControl = false; if (S.loadNote.startsWith(t('tr.reply'))) S.loadNote = ''; emit(); }
+          else { if (r.op === 0x00) { cpNeedControl = false; ctrlOkAt = performance.now(); } if (S.loadNote.startsWith(t('tr.reply'))) S.loadNote = ''; emit(); }
         }, 'cp');
-        try { await T(cp.startNotifications(), 5000, t('tr.cpNotify')); } catch (e) { console.warn('CP indications', e); }
-        ftmsCP = cp; S.canLoad = true;
-        await requestControl();
+        try { await T(cp.startNotifications(), 5000, t('tr.cpNotify')); blogEvent('cpNotify', 'ok'); } catch (e) { console.warn('CP indications', e); blogEvent('cpNotify', 'fail ' + e.message); }
       }
       // 補正（スピンダウン）ができる機種か（Feature の bit13）と、補正の様子（Status）。無くてもつなぐのは続ける
       S.cal = { can: false, phase: 'idle', lo: 0, hi: 0, msg: '' };
@@ -233,8 +258,19 @@
       try {
         const st = await T(sv.getCharacteristic(U.STATUS), 4000, t('tr.open', { nm: 'Status' }));
         listen(st, e => { const r = P.parseStatus(e.target.value); if (!r || !r.spin || S.cal.phase === 'idle') return; if (r.spin !== 'requested') { S.cal = { ...S.cal, phase: r.spin }; blogEvent('cal', r.spin); emit(); } }, 'status');
-        await within(st.startNotifications(), 5000, 'Status');
-      } catch (e) { console.warn('Status', e); }
+        await within(st.startNotifications(), 5000, 'Status'); blogEvent('statusNotify', 'ok');
+      } catch (e) { console.warn('Status', e); blogEvent('statusNotify', 'fail ' + e.message); }
+      try {   // Training Status（0x2AD3。あれば記録に残すだけ）
+        const ts = await T(sv.getCharacteristic(U.TSTAT), 3000, 'Training Status'); listen(ts, () => {}, 'tstat');
+        try { const v = await within(ts.readValue(), 3000, 'Training Status'); blogEvent('trainingStatus', hex(v)); } catch (_) {}
+        try { await within(ts.startNotifications(), 3000, 'Training Status'); } catch (_) {}
+      } catch (e) { blogEvent('trainingStatus', 'なし'); }
+      // 特性の一覧（プロパティつき）を記録に（2026-11-15 NOZA V：次の記録で、どの通知が使えるかを見る）
+      try { const cs = await within(sv.getCharacteristics(), 3000, 'FTMS'); blogEvent('ftmsChars', cs.map(c => c.uuid.slice(4, 8) + ':' + ['read', 'write', 'writeWithoutResponse', 'notify', 'indicate'].filter(k => c.properties && c.properties[k]).join('/')).join(' ')); } catch (e) { blogEvent('ftmsChars', 'fail ' + e.message); }
+      // 制御権は、Feature を読み、Status の通知を始めてから取る（2026-11-15 NOZA V：Status の通知を始める前に命令を送っていた）。それまでは負荷を送らない
+      if (cp) { ftmsCP = cp; S.canLoad = true; await requestControl(); }
+      // Cycling Power も持っていれば、通知を始めておき、Indoor Bike Data が来ない間はそちらの値を使う（NOZA は Windows で、パワーを Cycling Power で出している見込み）
+      if (has(U.CPS)) await cpsFallback();
     } else if (has(U.TFEC)) {
       S.cal = { can: false, phase: 'idle', lo: 0, hi: 0, msg: '' };   // FE-C・Cycling Power は、ゲームの中から補正しない（メーカーのアプリで）
       const sv = await T(g.getPrimaryService(U.TFEC), 6000, t('tr.open', { nm: 'Tacx FE-C' })), rx = await T(sv.getCharacteristic(U.TFEC_RX), 6000, t('tr.fecRx'));
@@ -254,6 +290,7 @@
       await T(h.startNotifications(), 5000, t('tr.hrNotify'));
     } catch (e) { console.warn('心拍', e); }
     S.src = 'ble'; S.device = dev.name || t('tr.trainer'); S.sent = null; dataAt = performance.now(); simAt = 0;
+    cadSeen = false; noCadSince = 0; S.noCad = false; S.noCadTold = false;   // 回転数を送らないか、つなぐたびに見直す（A4）
     setConn(`✔ ${S.device} · ${S.proto}${S.canLoad ? t('tr.canLoad') : t('tr.noLoad', { note: S.loadNote ? ': ' + S.loadNote : '' })}`, 'ok');
   }
 
@@ -366,6 +403,7 @@
     const ergW = P.ergWatts(pmStrap ? P.matchedErg(S.erg, S.pmK) : S.erg);   // パワーメーターをつないでいれば、比で補正した目標を送る
     const key = erg ? 'p:' + ergW : 'g:' + P.gradeUnits(S.grade);
     if (S.sent === key || now - S.sentAt < 1000) return;
+    if (now < refuseUntil) return;   // 目標を断られ続けている：しばらく待つ（毎秒たたかない）
     S.sent = key; S.sentAt = now; blogEvent('send', key);
     sending = true;
     try { await sendLoadNow(key, erg, ergW); } finally { sending = false; }
@@ -384,9 +422,27 @@
       }
       // 失敗の返事・返事なし：送れていないので、1秒後にもう一度送る（前は送れたことにしていて、同じ目標のままだと二度と送らなかった）。
       // 制御権がない（5）なら取り直してから
-      if (r && !r.ok) { if (S.sent === key) S.sent = null; if (r.result === 5) cpNeedControl = true; }
+      if (r && !r.ok) {
+        if (S.sent === key) S.sent = null;
+        if (r.result === 5) {
+          cpNeedControl = true; refusals++;
+          const justGot = ctrlOkAt && performance.now() - ctrlOkAt < 3000;   // 制御権を取った直後なのに断られた
+          if (justGot && !startSent) {   // 「開始・再開」を 1 回だけ送ってから、次の回で送り直す
+            startSent = true; blogEvent('startResume', 'send');
+            let s = null; try { s = await cpWrite(new Uint8Array([0x07]), t('tr.startReply')); } catch (e) { blogEvent('startResume', 'fail ' + e.message); }
+            if (s) blogEvent('startResume', s.ok ? 'ok' : s.text);
+          } else if (refusals >= REFUSE_MAX) {
+            refuseUntil = performance.now() + REFUSE_WAIT;
+            if (!S.loadRefused) { S.loadRefused = true; blogEvent('loadRefused', refusals); }
+            S.loadNote = t('tr.loadRefused'); emit();
+          }
+        }
+      }
       else if (ftmsCP && !fecSend && !r) { if (S.sent === key) S.sent = null; }
-      else if (!S.loadNote.startsWith(t('tr.reply'))) S.loadNote = '';
+      else {
+        if (refusals || S.loadRefused) { refusals = 0; refuseUntil = 0; if (S.loadRefused) { S.loadRefused = false; blogEvent('loadAccepted', ''); S.loadNote = ''; emit(); } }
+        if (!S.loadNote.startsWith(t('tr.reply'))) S.loadNote = '';
+      }
     } catch (e) { if (S.sent === key) S.sent = null; S.loadNote = t('tr.sendFailed', { msg: e.message }); cpNeedControl = true; }
   }
 
@@ -398,7 +454,20 @@
   // ・画面からの負荷の頼みが REQ_MS 来ない：ERG をやめて平らな勾配（0%）にする（最後に送った強い目標が残り続けない）
   const DATA_MS = 3000, REQ_MS = 2500;
   let staleOn = false, reqOff = false;
+  async function cpsFallback() {
+    cpsTried = true;
+    if (!trG || !trSvs.includes(BluetoothUUID.getService(U.CPS))) { blogEvent('cpsFallback', 'CPS なし'); return; }
+    try {
+      const parseCPM = P.makeCPMParser(() => performance.now());
+      const ch = await T((await T(trG.getPrimaryService(U.CPS), 5000, 'Cycling Power')).getCharacteristic(U.CPM), 5000, 'Cycling Power');
+      listen(ch, e => { const r = parseCPM(e.target.value); if (ibdAt && performance.now() - ibdAt < 2000) return;   // Indoor Bike Data が来ている間は、そちらを使う
+        tr.power = Math.max(0, r.power); if (r.cad != null) tr.cad = r.cad; mix(); emit(); }, 'cpm');
+      await T(ch.startNotifications(), 5000, 'Cycling Power'); blogEvent('cpsFallback', 'ok');
+      try { const cs = await within((await trG.getPrimaryService(U.CPS)).getCharacteristics(), 3000, 'CPS'); blogEvent('cpsChars', cs.map(c => c.uuid.slice(4, 8) + ':' + ['read', 'write', 'writeWithoutResponse', 'notify', 'indicate'].filter(k => c.properties && c.properties[k]).join('/')).join(' ')); } catch (_) {}
+    } catch (e) { blogEvent('cpsFallback', 'fail ' + e.message); }
+  }
   function tick(now) {
+    if (S.src === 'ble' && S.proto === 'FTMS' && !cpsTried && (!ibdAt || now - ibdAt > IBD_SILENT_MS) && openedAt && now - openedAt > IBD_SILENT_MS) { blogEvent('ibdSilent', ibdN); cpsFallback(); }   // Indoor Bike Data が届かない（NOZA V の記録）
     if (S.src === 'ble') {
       const stale = dataAt > 0 && now - dataAt > DATA_MS;
       if (stale) { tr.power = 0; tr.cad = 0; pm = null; mix(); }

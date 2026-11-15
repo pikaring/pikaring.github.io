@@ -55,6 +55,7 @@
       // object-fit で縮めると、iPhone〔WebKit〕で絵の箱のまわりに薄い黄色の四角い枠が出た。箱を絵と同じ形にして object-fit を使わない）
       img.style.setProperty('--h0', img.style.height);
       if (s.w && s.h) img.style.setProperty('--ar', (s.w / s.h).toFixed(4));
+      img.style.setProperty('--rows', (s.h * s.scale).toFixed(2));   // 絵の行の数（スマホの縦で、体の大きさの比を保って縮める。2026-11-15 試走 U5・判断 35a）
     }
     return s;
   }

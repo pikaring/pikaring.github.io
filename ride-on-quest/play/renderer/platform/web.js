@@ -29,6 +29,15 @@
     }
     return anchor(blob, name);
   }
+  // iPhone・iPad のまとめの「記録をダウンロード」（2026-11-12 試走 判断 17a）：押した人が渡し終えたかを返す。
+  // 共有の窓を閉じた（AbortError）ときは「保存していない」（失敗）にして、控えを残し、ボタンをもう一度出す
+  function give(blob, name) {
+    if (env.ios && env.share) {
+      let file = null; try { file = new File([blob], name, { type: blob.type || 'application/octet-stream' }); } catch (_) {}
+      if (file && nav.canShare({ files: [file] })) return nav.share({ files: [file] }).then(() => name, e => { if (e && e.name === 'AbortError') throw new Error('cancelled'); return anchor(blob, name); });
+    }
+    return Promise.resolve(anchor(blob, name));
+  }
   function anchor(blob, name) {
     const a = document.createElement('a'), url = URL.createObjectURL(blob);
     a.href = url; a.download = name; a.hidden = true; document.body.appendChild(a); a.click();
@@ -108,18 +117,25 @@
   // FIT・道中の写真・まとめの画像を、1つの zip にしてダウンロード（2026-10-22 ユーザー要望：「FIT とスクリーンショットは同じ ZIP に。その方が上げやすい」）。
   // fit：{ samples, ftp, name, description }（1分未満の記録なら null）。中の名前は今のまま（FIT は ride-on-quest-日時.fit、写真はコース名入り）。
   // zip の名前は英数字だけ（ride-on-quest-日時.zip）。返り値：{ name, fit（中の FIT の名前 | null）, count（写真の枚数）, again() }
-  async function saveBundle({ fit = null, photos = [], startMs, label } = {}) {
+  // zip を作るだけ（渡さない）。iPhone・iPad は先に作っておき、押したときにすぐ渡す（共有の窓は押した直後でないと断られる）
+  async function buildBundle({ fit = null, photos = [], startMs, label } = {}) {
     const now = new Date(), d = new Date(Number.isFinite(startMs) ? startMs : now), tag = safeName(label), base = `ride-on-quest-${stamp(d)}${tag ? '-' + tag : ''}`;
-    const files = [];
+    const files = [], failed = [];
     let fitName = null;
+    // FIT を先に、ほかと別に作る（2026-11-11 見直し A1：まとめの画像が失敗すると zip ごと失敗し、走りが残らなかった）。FIT が作れなければ失敗（呼んだ側が「もう一度保存」）
     if (fit) { fitName = `ride-on-quest-${stamp(d)}.fit`; files.push({ name: fitName, data: await RQ.fitFile.buildActivityFit(fit) }); }
+    // まとめの画像・写真は、失敗しても FIT だけの zip にする（失敗したものは failed に）
     const report = document.querySelector('#screen .report');
-    if (report) files.push({ name: `${base}-${sumName()}.png`, data: new Uint8Array(await (await RQ.snapshot.toBlob(report)).arrayBuffer()) });
-    for (let i = 0; i < photos.length; i++) files.push({ name: `${base}-${i + 1}.jpg`, data: new Uint8Array(await photos[i].arrayBuffer()) });
+    if (report) { try { files.push({ name: `${base}-${sumName()}.png`, data: new Uint8Array(await (await RQ.snapshot.toBlob(report)).arrayBuffer()) }); } catch (e) { console.warn('まとめの画像を作れなかった', e); failed.push('report'); } }
+    let count = 0;
+    for (let i = 0; i < photos.length; i++) { try { files.push({ name: `${base}-${i + 1}.jpg`, data: new Uint8Array(await photos[i].arrayBuffer()) }); count++; } catch (e) { console.warn('写真を入れられなかった', e); failed.push('photo'); } }
+    if (!files.length) throw new Error('nothing to save');
     const zip = new Blob([RQ.zip.makeZip(files, now)], { type: 'application/zip' }), name = `ride-on-quest-${stamp(d)}.zip`;
-    download(zip, name);
-    return { name, fit: fitName, count: photos.length, files: files.map(f => f.name), again: () => download(zip, name) };
+    return { blob: zip, name, fit: fitName, count, report: !failed.includes('report') && !!report, failed, files: files.map(f => f.name), again: () => download(zip, name) };
   }
+  async function saveBundle(o) { const b = await buildBundle(o); download(b.blob, b.name); return b; }
+  // 作っておいた zip を渡す（押したとき）。渡せたら b、共有の窓を閉じたら失敗
+  async function giveBundle(b) { await give(b.blob, b.name); return b; }
 
   // 記録の書き出しと読み込み（renderer/platform/backup.js）：ゴースト（IndexedDB）と共有の合言葉（localStorage の rq.shareKeys）
   async function backupGet() {
@@ -143,10 +159,11 @@
     env,   // どのブラウザか（上の説明。bt・ios・bluefy・storage・wakeLock・share）
     // 広告とアフィリエイトを出してよい版か（本番のブラウザ版だけ。tools/build_web.js --prod が build-info.js に monetize: true を書く。試す人の版・手元では false）
     get monetize() { return !!(RQ.build && RQ.build.monetize); },
-    capturePhoto, savePhotos, saveBundle,
+    capturePhoto, savePhotos, saveBundle, buildBundle, giveBundle,
     ownPicker: false, canShowFile: false,
     onBtDevices() {}, chooseBt() {}, btStart() {}, wantBt() {},
     saveScreenshot,
+    openPage: key => { const u = RQ.pages && RQ.pages[key]; if (u) root.open(u, '_blank', 'noopener'); },   // 遊び方・プライバシーポリシー・利用規約を新しいタブで（platform/pages.js）
     showFile() {},
     async saveFit({ samples, ftp, startMs, name, description }) {
       const bytes = await RQ.fitFile.buildActivityFit({ samples, ftp, name, description });
@@ -195,6 +212,18 @@
     document.addEventListener('dblclick', e => e.preventDefault(), { passive: false });
   }
   // スマホは縦でも横でも遊べる（2026-11-07 ユーザー「縦画面でもだいたい遊べるね。好きに選択させたほうがいいかも。」。前の「横にしてください」の案内はやめた）
+  // 案内の帯を出す（つなげないブラウザで「つなぐ」を押したとき、閉じていても出し直す。2026-11-12 売る前の見直し B6：スマホの縦は知らせの文 #conn を隠しているので、押しても何も起きないように見えた）
+  RQ.platform.showNote = () => {
+    const note = document.getElementById('web-note'); if (!note || env.bt) return;
+    const txt = document.getElementById('web-note-text'), R = root.RQ || {};
+    if (txt && R.i18n && R.ui && R.ui.setLinkedText) R.ui.setLinkedText(txt, R.i18n.t('web.noBt'));
+    if (note.hidden) { note.hidden = false; root.dispatchEvent(new Event('resize')); }
+  };
+  // 案内の帯を閉じる（「つながずに試す」を押したとき・走り始めたとき。B10：スマホの横で帯とスライダーの帯が出たまま走ると、ゲームの画面が約 250px になった）
+  RQ.platform.hideNote = () => {
+    const note = document.getElementById('web-note'); if (!note || note.hidden) return;
+    note.hidden = true; root.dispatchEvent(new Event('resize'));
+  };
   if (document.addEventListener) document.addEventListener('DOMContentLoaded', () => {
     const note = document.getElementById('web-note');
     if (!note || env.bt) return;

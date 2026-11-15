@@ -41,7 +41,12 @@
       sunDir, moonDir, night, sun: day > 0.02 ? day : 0, moon: night > 0.02 ? night : 0,
       glow: Math.max(0, 1 - Math.abs(h - 6.5) / 1.6, 1 - Math.abs(h - 18.3) / 2.2) };   // 夜明け・夕方の空の染まり（0〜1）
   }
-  const api = { DAY_MIN, NIGHT_MIN, START_HOUR, CYCLE, hourAt, sky, sec: 0 };
+  // 走り始めの時刻（2026-11-12 ユーザー判断 6a「いつも６０分経たないと夜にならないのは困るので，始まる時間の分によってスタートの時間帯を変える」）：
+  // 走り始めた実際の時刻の「分」を 10 分ずつ 6 つに分け、1 周 90 分の時計を 15 分ずつずらした所から始める。進む速さは今のまま
+  //   0〜9 分 → 7 時（朝）／10〜19 分 → 10 時／20〜29 分 → 13 時（昼）／30〜39 分 → 16 時（午後）／40〜49 分 → 19 時（夕暮れ）／50〜59 分 → 1 時（夜。15 分で夜明け）
+  const START_STEP_MIN = 15;
+  const startSec = minute => Math.floor((((Math.floor(minute) % 60) + 60) % 60) / 10) * START_STEP_MIN * 60;
+  const api = { DAY_MIN, NIGHT_MIN, START_HOUR, CYCLE, START_STEP_MIN, hourAt, sky, startSec, sec: 0 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else (root.RQ = root.RQ || {}).tod = api;
 })(typeof window !== 'undefined' ? window : globalThis);

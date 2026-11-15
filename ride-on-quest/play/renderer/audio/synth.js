@@ -217,7 +217,7 @@
      操作の外では断られることがあるので、そのときは次の操作（下の retry と music.js の unlock）で鳴らす。返り値：再開できたら true */
   function revive() {
     if (!ctx) return Promise.resolve(false);
-    slots.forEach(s => s.els.forEach(a => { if (a.__want && a.paused) play(a); }));
+    slots.forEach(s => s.els.forEach(a => { if (a.__want && a.paused && !a.ended) play(a); }));   // 鳴り終わった 1 回だけの曲（まとめのジングル）は鳴らし直さない
     return resume();
   }
   // WebKit で再生の操作と数えるのは touchend・click・keydown（pointerdown は数えない。https://webkit.org/blog/6784/new-video-policies-for-ios/）。どれでも呼ぶ

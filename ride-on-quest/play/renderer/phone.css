@@ -39,6 +39,8 @@ html { background: #000; }
   #stage:has(.hero-pick) .hud-col, #stage:has(.hero-pick) .hud-speed, #stage:has(.hero-pick) .topleft, #stage:has(.hero-pick) .minimap, #stage:has(.hero-pick) .place, #stage:has(.hero-pick) .hud-note { visibility: hidden; }
   /* ほかの選ぶ窓（旅のあとのきつさ・これで終わる／続けて走る）も同じ。旅の案内の窓（ウォームアップ…）も隠す
      （2026-11-09 試走 指摘 6：FTP の箱・地名・総距離が、きつさの窓とボタンの上に重なっていた） */
+  /* 女王の試練の結果の窓（FTP を決めるボタンのある窓）が出ている間も同じく隠す（2026-11-10 窓口：結果の窓に走行データの字・ペースメーカーの窓が重なっていた。trial-view.js の .trial.done） */
+  #stage:has(.trial.done) .hud-col, #stage:has(.trial.done) .hud-speed, #stage:has(.trial.done) .minimap, #stage:has(.trial.done) .world-map, #stage:has(.trial.done) .place, #stage:has(.trial.done) .hud-note, #stage:has(.trial.done) .world-place, #stage:has(.trial.done) .pacer-talk, #stage:has(.trial.done) .trial-panel { visibility: hidden; }   /* 上の試練の窓も（横 844×300 で結果の窓と重なった） */
   #stage:has(.end-choice) .hud-col, #stage:has(.end-choice) .hud-speed, #stage:has(.end-choice) .topleft, #stage:has(.end-choice) .minimap, #stage:has(.end-choice) .place, #stage:has(.end-choice) .hud-note, #stage:has(.end-choice) .fnext, #stage:has(.end-choice) .world-place { visibility: hidden; }
   #bar { flex-wrap: wrap; gap: 4px 6px; padding: 4px 6px; }
   #bar h1, #bar .mini, #bar #now-playing, #bar .grow { display: none; }
@@ -48,7 +50,11 @@ html { background: #000; }
      またつなぐのボタンじゃなくて、心拍計をつなぐのボタンが出るんじゃなかったっけ？」・判断 83A。前は旅の間、心拍ベルトのボタンも隠していた）。
      旅の間は、帯を 1 行に収めるため、パワーメーターのボタンだけ隠す（選ぶ画面では出る） */
   #bar:has(#b-hr:not([hidden])) #b-connect { display: none; }
-  #bar:has(#b-pause:not([hidden])) #b-pm { display: none; }
+  /* 旅の間（一時停止のボタンがある間）は、つながっていない物のボタンを出す（2026-11-15 試走・判断 32b：ユーザー「心拍はつながってるけど、上の方に出てるのが一時停止と心拍と設定の3つのボタンになってる。
+     パワーメーターつないでないから、本当はここに出るのはパワーメーターなんじゃないか。」）。心拍ベルトがつながったら「心拍」を隠して「パワメ」を出す。両方つながったら両方隠す。
+     どちらもつながっていなければ、今までどおり心拍だけ（帯を 1 行に収める）。#bar の hr-on・pm-on は app.js の moreBtns */
+  #bar:has(#b-pause:not([hidden])):not(.hr-on) #b-pm, #bar.pm-on:has(#b-pause:not([hidden])) #b-pm { display: none; }
+  #bar.hr-on:has(#b-pause:not([hidden])) #b-hr { display: none; }
   /* 「つながずに試す」は、トレーナーにつながっている間（#conn.ok）だけ隠す。未接続のまま旅に出ても、上の帯から 1 回で試すモードに入れる */
   #bar:has(#b-pause:not([hidden])):has(#conn.ok) #b-sim { display: none; }
   /* つながずに試すのパネル（試すときだけ） */
@@ -56,7 +62,9 @@ html { background: #000; }
   .sim .hint { display: none; }
   .sim input[type=range] { width: 26vw; }
   #web-note { font-size: 12px; padding: 4px 8px; }
-  #screen .build-tag { display: none; }
+  #screen .build-tag .build-id { display: none; }   /* スマホは版の印を出さず、ベータの知らせ（28a）だけ */
+  #screen .build-tag .beta-tag { text-align: right; }
+  #screen .build-tag .beta-until { display: block; }   /* 縦は 2 行に分けて右の端に寄せ、ページの 1・2 のボタンにかからないように */
   /* まとめ：数値は折り返し、グラフは縦に積む */
   .report { padding: 10px; }
   .tiles, .tiles:has(> :nth-child(9)) { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); }
@@ -75,6 +83,9 @@ html { background: #000; }
   #bar #b-hr { font-size: 0; }
   #bar #b-hr::after { content: '♥ 心拍'; font-size: 12px; }
   html:not([lang="ja"]) #bar #b-hr::after { content: '♥ HR'; }
+  #bar #b-pm { font-size: 0; }
+  #bar #b-pm::after { content: '⚡ パワメ'; font-size: 12px; }   /* 32b：スマホの帯では短く */
+  html:not([lang="ja"]) #bar #b-pm::after { content: '⚡ Power'; }
 }
 
 /* ---- 縦向き（2026-11-07 ユーザー「縦画面でもだいたい遊べるね。好きに選択させたほうがいいかも。」：縦でも横でも遊べる）。
@@ -83,15 +94,15 @@ html { background: #000; }
 @media (max-width: 600px) {
   #stage { --fs-l: 5.6cqw; --fs-m: 4.2cqw; --fs-s: 3.4cqw; }
   /* 左上：FTP の ◀ ▶。戦闘の「スキップ」は地図にかからないよう下に折り返す */
-  .topleft { left: 2%; top: 1%; right: calc(4% + 24cqw); gap: 1.4cqw; flex-wrap: wrap; }
+  .topleft { left: 2%; top: 1%; right: calc(4% + 29cqw); gap: 1.4cqw; flex-wrap: wrap; }
   .ftpbox { gap: 1.4cqw; padding: .6cqw 1.4cqw; }
   .ftpbox .ftp-v { min-width: 18cqw; gap: 1cqw; }
   #stage .topbtn { padding: .6cqw 2cqw; }
-  /* 地図は右上に小さく */
-  .minimap { top: 1%; right: 2%; width: 24cqw; }
+  /* 地図は右上に。右の列の「ケイデンス」の字のすぐ上まで大きく（2026-11-15 試走 U3：ユーザー「…右上のマップ全体図は、この文字に被らないぐらいまで少し大きくしてもいい。」。前は 24cqw） */
+  .minimap { top: 1%; right: 2%; width: 29cqw; }
   /* 旅の案内の窓：FTP の下、地図の左（.field.on-world .fnext より強く） */
   /* 旅の案内の窓（ウォームアップ あと… ・星・すぐ戦う）：FTP の下に小さく（2026-11-07 ユーザー「ウォームアップの窓も小さくしたい」） */
-  #stage .fnext { top: calc(1% + 15cqw); left: 2%; right: auto; width: auto; max-width: calc(94% - 24cqw); min-width: 0; padding: .8cqw 1.6cqw; }
+  #stage .fnext { top: calc(1% + 15cqw); left: 2%; right: auto; width: auto; max-width: calc(94% - 29cqw); min-width: 0; padding: .8cqw 1.6cqw; }
   #stage .fnext .next { white-space: nowrap; font-size: 3.4cqw; }
   #stage .fnext .stars { font-size: 3.4cqw; margin-top: 0; }
   #stage .fnext .skip { margin-top: .6cqw; font-size: 3.2cqw; padding: 0 2cqw; min-height: 44px; width: auto; }
@@ -106,12 +117,14 @@ html { background: #000; }
   .hud-tgt { font-size: 3.2cqw; }
   /* 地名：左右の列のあいだ、真ん中。長い名前は折り返す */
   .place { top: calc(1% + 42cqw); left: 32%; right: 30%; transform: none; text-align: center; white-space: normal; font-size: 4.6cqw; letter-spacing: .02em; }
-  /* 下：右に速度計、左に話の窓（速度計にかからない幅） */
-  .hud-speed { right: 2%; bottom: 1.5%; width: 30cqw; height: 30cqw; }
-  .hud-speed b { font-size: 9cqw; margin-top: 2cqw; }
+  /* 速度計は、ふだんから戦闘のときと同じ右の上の位置に。話の窓は右側、速度計の下に（2026-11-12 試走・判断 15a：ユーザー「長老のセリフを3行までにしたけども、
+     結局、左側で、総距離とか心拍の文字にセリフが被ってしまう。」「広告で、上に上がる分、セリフの黒い枠が心拍数に被っちゃうんだ。」「スピードメーターは戦闘の時、上に上がるから普段もその位置にして、その下に会話の黒い枠を出したらどうか」）。
+     話の窓の左は、左の列（残り時間〜心拍）より右から始め、高さは速度計の下に収まる分（3 行まで。67A）なので、広告の帯があっても左の列にかからない */
+  .hud-speed { right: 2%; bottom: calc(3% + 37cqw); width: 26cqw; height: 26cqw; }   /* 話の窓（顔・名前・3 行で約 36cqw）の上。戦闘のときは下の battle の決まりで少し下がる（ドラムの上） */
+  .hud-speed b { font-size: 8cqw; margin-top: 1cqw; }
   .hud-speed small { font-size: 3cqw; }
-  .hud-note { right: 2.5%; left: 30%; max-width: none; bottom: calc(3% + 30cqw); }
-  .talk { left: 2%; right: calc(4% + 30cqw); width: auto; transform: none; bottom: 1.5%; padding: 2cqw 2.6cqw; }
+  .hud-note { right: 2.5%; left: 30%; max-width: none; bottom: calc(4% + 63cqw); }
+  .talk { left: 30%; right: 2%; width: auto; transform: none; bottom: 1.5%; padding: 2cqw 2.6cqw; }
   .talk .text { min-height: 0; }
   /* 話す人の顔は、話の窓の中の左に小さく（2026-11-08 試走 指摘 2・判断 30a ユーザー「セリフの主人公の顔が、総距離に被っているので、喋ってる時の顔の出し方を考えた方がいいね。」）。
      窓の上に出すと左の列（総距離など）にかかるため。話していない人（暗くした村人）の顔は出さない */
@@ -148,8 +161,10 @@ html { background: #000; }
   /* 高さは、上の数字の行（回転数・パワー。上から 1%＋30cqw、約 13cqw の高さ）の下から、並ぶ場所の下（下から 4%＋58cqw）までに収める。
      画面が低いとき（つなげない案内・戦闘をスキップのボタンが出ている 375×667 など）に、敵の上の端が数字の行にかかっていた（2026-11-08 疾風伝の画面の担当の知らせ） */
   .battle { --arena-room: max(14cqw, calc(95cqh - 104cqw)); }
-  .battle.side .arena .foes .foe img, .battle .foe img { height: min(var(--h0, 30cqw), 30cqw, var(--arena-room), calc(44cqw / var(--ar, 1))) !important; width: auto; max-height: none; max-width: none; }
-  .battle.side .arena .foes.trio .foe img { height: min(var(--h0, 16cqw), 16cqw, var(--arena-room), calc(17cqw / var(--ar, 1))) !important; }
+  /* 敵の高さは、絵の行の数（--rows）× 1 行の高さ。1 行＝ min(1.25cqh, 30cqw÷28)＝パソコンと同じ比で、ふつうの敵（28 行）は前と同じ 30cqw（2026-11-15 試走 U5・判断 35a：
+     ユーザー「クマの時は縮小率が高い気がする」。前は 30cqw の上限で、クマ〔34 行〕・鬼王〔40 行〕もふつうの敵と同じ高さにそろっていた）。空いている高さ・幅の上限は今のまま */
+  .battle.side .arena .foes .foe img, .battle .foe img { height: min(calc(var(--rows, 28) * min(1.25cqh, 1.0714cqw)), var(--arena-room), calc(44cqw / var(--ar, 1))) !important; width: auto; max-height: none; max-width: none; }
+  .battle.side .arena .foes.trio .foe img { height: min(calc(var(--rows, 28) * min(0.75cqh, 0.5714cqw)), var(--arena-room), calc(17cqw / var(--ar, 1))) !important; }
   .battle.side .arena .foes { gap: 1cqw; }
   .battle.side .arena .hero-side img { height: min(var(--h0, 26cqw), 26cqw, var(--arena-room), calc(26cqw / var(--ar, 1))) !important; width: auto; max-height: none; max-width: none; }
   /* 「○○ RPMで まわせ！」を大きく（2026-11-08 試走 指摘 10） */
@@ -180,7 +195,7 @@ html { background: #000; }
   #screen .end-choice.resume-ask button { font-size: 4.4cqw; padding: 2.6cqw 1cqw; min-width: 0; width: 100%; }
 
   /* 女王の試練：窓は地図の左。走行データはその下。ペースメーカーの話は女王の話の上 */
-  .trial-panel { left: 2%; right: calc(4% + 24cqw); top: 1%; transform: none; width: auto; min-width: 0; padding: 1.6cqw 2.4cqw; }
+  .trial-panel { left: 2%; right: calc(4% + 29cqw); top: 1%; transform: none; width: auto; min-width: 0; padding: 1.6cqw 2.4cqw; }
   .trial-panel .target b { font-size: 11cqw; }
   #stage:has(.trial-panel) .hud-col.left { top: calc(1% + 44cqw); }
   #stage:has(.trial-panel) .hud-col.right { top: calc(1% + 44cqw); }
@@ -189,8 +204,10 @@ html { background: #000; }
   .trial .queen { display: none; }
   /* ペースメーカーの話：右の列と速度計のあいだ（左の列〔勾配・総距離〕と女王の話の窓にかからない）。顔は小さく
      （2026-11-08 試走 指摘 2：話す主人公の顔が総距離にかかっていた。顔の高さは setSprite が style に入れるので !important） */
-  .pacer-talk { left: 47%; right: 2%; width: auto; bottom: calc(3% + 36cqw); padding: 1.4cqw 2cqw; gap: 1.6cqw; }
-  .pacer-talk .pt-face { height: 10cqw !important; }
+  #stage:has(.trial.done) .talk { left: 2%; }   /* 試練の結果の窓は、走行データを隠すので幅いっぱい */
+  .pacer-talk { left: 47%; right: 2%; width: auto; bottom: calc(3% + 63.4cqw); padding: 1cqw 1.8cqw; gap: 1.4cqw; font-size: 3.3cqw; line-height: 1.35; }   /* 速度計（15a で上へ）の上。右の列（負荷）にかからないよう小さく */
+  .pacer-talk .pt-face { height: 8cqw !important; }
+  .pacer-talk .pt-who, .pacer-talk .pt-text { font-size: 3.3cqw; }
 }
 
 /* ---- 横向き（背が低い） ---- */
@@ -286,6 +303,44 @@ html { background: #000; }
 
 
 
+/* ---- 縦向きの主人公選び（2026-11-12 売る前の見直し B2：4 枚 1 段のままで、カードが -31〜421px に並び左右が切れていた）。
+   試練の「だれが試練に挑む？」と同じく 2 列 2 段に ---- */
+@media (max-width: 600px) {
+  .select .heroes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; max-width: 420px; }
+  .select .hero-card { max-width: none; padding: 6px 4px; }
+  .hero-card .name { white-space: nowrap; font-size: 16px; }
+  .hero-card .lv { font-size: 11px; }
+}
+
+/* 戦闘の読み方の説明（B4）：縦は走行データの下に、幅いっぱい */
+@media (max-width: 600px) {
+  .battle-tip { top: calc(1% + 30cqw); left: 2%; right: 2%; width: auto; max-width: none; transform: none; font-size: 4.8cqw; padding: 1.4cqw 2.6cqw; min-height: 14cqw; display: flex; align-items: center; justify-content: center; }   /* 走行データの段（上の数字）に重ねて、1 行ずつ大きく（T6・判断 19b、置き場所は 2026-11-15 判断 37c） */
+  #stage:has(.battle-tip) .hud-col { visibility: hidden; }   /* 37c：説明の間は走行データを隠し、敵は縮めない（前は説明の下に収めるため、390×640 で敵が 58px まで小さくなっていた）。説明が消えれば元どおり */
+  .battle-tip .tip-marks { column-gap: .9em; }
+}
+/* 分かれ道の選択肢（.turn）：縦（2026-11-12 試走 T3・判断 20a＝案 A。前は下から 27% のまん中で、左の走行データ（心拍）と速度計に重なり、戦闘では FTP の窓と地図の裏に隠れた）。
+   ふだん：左の走行データより右から右の端まで、左右を 1 段に詰めて、速度計のすぐ上（会話の窓は速度計の下なので重ならない）。そのあいだ、知らせ（.hud-note）は 1 段上へ。
+   戦闘：走行データの段のすぐ下に 2 つ並べる。最初の戦闘の説明（.battle-tip。T6）は走行データの段に重ねる（37c） */
+@media (max-width: 600px) {
+  /* ふだんの走り（戦闘でないとき）は、選択肢を速度計の下へ（2026-11-15 試走 U4：ユーザー「ウォームアップ中に出ると、右側はパワーにかぶるし、左側はキャラクターにかぶっているから、これをそのままスピードメーターの下に移動して」）。
+     上から、速度計 → 選択肢 → 会話の窓（会話の窓は下に付いたまま。選択肢はその上の、もとの速度計の位置）。選択肢が出ている間だけ、速度計を 1 段（11cqw）上げる。
+     背の低い画面（広告の帯が出ている間など）は、右の列（パワー・ERG）にかからないよう、速度計を少し小さく（20cqw） */
+  #screen .turn { left: 31%; right: 2%; transform: none; bottom: calc(3% + 37cqw); gap: 2cqw; justify-content: space-between; }
+  #stage:has(.turn:not([hidden])):not(:has(.battle)) .hud-speed { bottom: calc(3% + 48cqw); }
+  #screen .turn-side { min-width: 0; flex: 1 1 0; flex-direction: row; justify-content: center; align-items: center; gap: 1.2cqw; padding: 1cqw 1.6cqw; }
+  #screen .turn-side b { font-size: var(--fs-m); }
+  #screen .turn-side small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #stage:has(.turn:not([hidden])) .hud-note { bottom: calc(4% + 75cqw); }
+  body:has(.end-choice) #screen .turn { bottom: 2%; }
+  #screen:has(.battle) .turn { top: calc(1% + 50cqw); bottom: auto; left: 2%; right: 2%; }
+  /* 説明は走行データの段に重ねるので、戦闘中の選択肢（走行データの段の下）とは重ならない（37c） */
+}
+/* 横は左上の FTP・戦闘のスキップと、右上の地図の間に */
+@media (max-height: 500px) and (min-width: 601px) {
+  .battle-tip { left: 36%; transform: none; width: auto; max-width: 50%; top: 1.5%; font-size: max(15px, 5.6cqh); padding: .25em .7em; }   /* 敵の絵（ドラムの上の高い所まで来る）にかからないよう、いちばん上に 1 行で */
+  #screen:has(.turn:not([hidden])) .battle-tip { top: calc(4% + 11cqh); }   /* 分かれ道の選択肢（右上の段）と同時のときは、その下に（まれ。敵の絵の上の端に少しかかる） */
+}
+
 /* ---- 縦向きのコースを選ぶ画面：画面を縦にずらせるようにし、地図は上、カードは 1 列（2026-11-07。縦でも遊ぶ） ---- */
 @media (max-width: 600px) {
   .select.courses { overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 6px 8px; gap: 6px; }
@@ -295,4 +350,23 @@ html { background: #000; }
   .select.courses .minutes { padding: 3px 6px; gap: 4px 6px; }
   .select.courses h2 { margin: 0; }
   .select.courses > .course-foot { flex: none; }
+}
+
+/* 会話の窓を左へ広げる（2026-11-15 試走 U1：ユーザー「スピードメーターが上がって…文字が入りやすくなったので、長老のセリフとかは改行の幅を上げてもいいかもしれない。」）。
+   縦で、ゲームの画面が幅の 1.48 倍以上の高さがあるときだけ（会話の窓は下に付くので、背が足りないと左の走行データ〔心拍〕にかかる。広告の帯が出ている間など）。
+   1 行の字数が増え、3 行まで（67A）はそのまま。測り：390×640（スライダーなし）・390×844（広告の帯あり・なし）で、左の走行データに重ならない */
+@media (max-width: 600px) {
+  @container (max-aspect-ratio: 25/37) {
+    .talk { left: 2%; }
+  }
+}
+
+@media (max-width: 600px) {
+  @container (min-aspect-ratio: 26/37) {   /* 背の低い縦（U4）：選択肢が出ている間の速度計を小さく */
+    #stage:has(.turn:not([hidden])):not(:has(.battle)) .hud-speed { width: 17cqw; height: 17cqw; bottom: calc(2% + 46.5cqw); }
+    #stage:has(.turn:not([hidden])):not(:has(.battle)) .hud-speed b { font-size: 5.4cqw; }
+    #stage:has(.turn:not([hidden])):not(:has(.battle)) .hud-speed small { font-size: 2.4cqw; }
+    #screen:not(:has(.battle)) .turn { bottom: calc(2% + 36cqw); }   /* 会話の窓（3 行）のすぐ上。速度計（小さく）はその上、ERG の行の下 */
+    #stage:has(.turn:not([hidden])) .hud-note { bottom: calc(4% + 69cqw); }
+  }
 }

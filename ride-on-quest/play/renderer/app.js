@@ -10,14 +10,39 @@
   // 言語（renderer/i18n。2026-10-23 ユーザー判断）：保存した言語で画面の文字を入れ替える。まだ選んでいなければ、最初の起動で1回だけ言語の窓を出す
   // （選んでおくのは OS の言語。選んだら保存して、画面を読み込み直す）
   const I18N = RQ.i18n, t = I18N.t;
-  I18N.apply(document); document.title = t('app.title'); if (!I18N.saved(localStorage)) langPick();
+  { const bl = document.getElementById('boot-loading'); if (bl) bl.remove(); }   // 「読み込み中…」を消す（B5）
+  // 記録の置き場所（2026-11-11 見直し A7）：localStorage が使えない・触るだけで例外になるブラウザ（保存を止める設定・一部のプライベートブラウズ）では、
+  // その回だけメモリに持って先へ進める（前は起動で止まって画面が空、または言語の窓がくり返されて進めなかった）。閉じると消えることは、選ぶ画面で知らせる
+  const STORE = (() => {
+    try { const s = window.localStorage, k = 'rq.__probe'; s.setItem(k, '1'); s.removeItem(k); return s; } catch (_) { /* 下のメモリ */ }
+    const m = new Map();
+    return { mem: true, get length() { return m.size; }, key: i => [...m.keys()][i] ?? null, getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: k => { m.delete(k); } };
+  })();
+  window.__rq.store = STORE;   // テスト用
+  I18N.apply(document); document.title = t('app.title'); if (!STORE.mem && !I18N.saved(STORE)) langPick();   // 覚えられないときは言語を聞かない（選んでも読み込み直すと消え、くり返されていた。A7）
+  // 健康の注意（2026-11-12 ユーザー判断 3a）：女王の試練を始める前に 1 回（最初だけ）。OK で閉じる。
+  // 最初の起動のときは出さない（2026-11-12 試走 T5。ユーザー「利用規約にあるのなら、最初の起動時には出さなくてもいい。」）
+  // 自動で動かしているとき（navigator.webdriver。撮影・確かめの道具）は出さない（localStorage rq.healthTest を 1 にすると出す）
+  function healthNotice(key, then) {
+    const go = () => { if (then) then(); };
+    let seen = true; try { seen = !!STORE.getItem(key) || (navigator.webdriver && STORE.getItem('rq.healthTest') !== '1'); } catch (_) {}
+    if (document.querySelector('.health-ask')) return;   // もう出している
+    if (seen) return go();
+    const m = document.createElement('div'); m.className = 'modal health-ask';
+    const box = document.createElement('div'); box.className = 'box';
+    const h = document.createElement('h2'); h.textContent = t('health.title');
+    const p = document.createElement('p'); p.textContent = t('health.text');
+    const ok = document.createElement('button'); ok.textContent = t('health.ok');
+    ok.onclick = () => { try { STORE.setItem(key, '1'); } catch (_) {} m.remove(); go(); };
+    box.append(h, p, ok); m.appendChild(box); document.body.appendChild(m); ok.focus();
+  }
   function langPick() {
     const box = document.querySelector('#lang-pick'), bs = [...box.querySelectorAll('[data-lang]')];
     let pick = I18N.lang;
     const sync = () => bs.forEach(b => b.classList.toggle('on', b.dataset.lang === pick));
     bs.forEach(b => { b.onclick = () => { pick = b.dataset.lang; sync(); }; });
     sync(); box.hidden = false;
-    document.querySelector('#lang-ok').onclick = () => { I18N.save(localStorage, pick); location.reload(); };
+    document.querySelector('#lang-ok').onclick = () => { I18N.save(STORE, pick); location.reload(); };
   }
   const BADGE_KEY = 'rq.badges', SETTINGS_KEY = 'rq.settings', RECORD_KEY = 'rq.records', FTP_KEY = 'rq.ftp', PLAYER_KEY = 'rq.player', HEROES_KEY = 'rq.heroes';
   // キャラクター（職業）ごとの進み具合（レベル・その日に走った分など。course.js の prog）
@@ -26,8 +51,17 @@
   // 3D のドット感：画面の重さが「軽い」なら、いつも「強め」（高さ360ドットで描いて拡大。描く点が少なくて軽い）
   const dotsNow = () => settings.gfx === 'light' ? 360 : settings.dots;
   const toBoss = p => Math.max(0, Math.ceil((C.DAY_SEC - C.BOSS_BEFORE) / 60 - p.min));   // 次のボスまでの分
-  const loadJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (_) { return d; } };
-  const saveJSON = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} };
+  // 読む：形が既定値と違えば（配列のはずが配列でない・オブジェクトのはずがオブジェクトでない）既定値（2026-11-11 見直し A7：rq.records が配列でないと選ぶ画面が出なかった）
+  const loadJSON = (k, d) => {
+    let v; try { v = JSON.parse(STORE.getItem(k)); } catch (_) { return d; }
+    if (v == null) return d;
+    if (Array.isArray(d)) return Array.isArray(v) ? v : d;
+    if (d && typeof d === 'object') return v && typeof v === 'object' && !Array.isArray(v) ? v : d;
+    return typeof v === typeof d || d == null ? v : d;
+  };
+  // 書く：書けなかったら（上限など）、1 回だけ選ぶ画面・まとめで知らせる（saveWarn。前は黙って捨てていた）
+  let saveFailed = false, saveWarned = false;
+  const saveJSON = (k, v) => { try { STORE.setItem(k, JSON.stringify(v)); return true; } catch (e) { saveFailed = true; console.warn('記録を書けなかった', k, e); return false; } };
   const settings = Object.assign({ hero3d: true, minutes: 60, difficulty: 'normal', effect: 50, dots: 540, rideHero: 'warrior', rideMode: 'grade', ergPct: 65, ergOn: true, courseId: 'around', playerName: '', weekGoal: 'c4', photos: true, gfx: (RQ.platform.kind === 'web' && matchMedia('(pointer: coarse)').matches) ? 'light' : 'normal', shareUrl: RQ.shareCfg.DEFAULT_URL, shareAuto: true, reportMode: 'local', bgmVol: 70, sfxVol: 80, sfxType: true, sfxCue: true }, RQ.scenes.soundSettings(loadJSON(SETTINGS_KEY, {})));   // 音：前のミュートは BGM・効果音のオフに読み替える
   if (RQ.shareCfg.migrate(settings)) saveJSON(SETTINGS_KEY, settings);   // ゴースト共有の既定値（最初の起動で1回だけ。docs/impl-ghost-share.md）
   // 単位（2026-10-24 ユーザー判断）：設定で選んでいなければ言語で決める（日本語＝km、英語＝mi）。中の値は SI のまま。体重も中では kg
@@ -52,6 +86,12 @@
   $('#gfx').value = settings.gfx;
   $('#photos').checked = settings.photos !== false;
   $('#player-name').value = settings.playerName;
+  // 名前の欄（2026-11-11 見直し A6）：ゴースト共有サーバーと同じ確かめ（renderer/game/namecheck.js）をその場でして、通らない名前は知らせて保存しない（前の名前のまま）。
+  // 前は何も確かめず、サーバーに断られても（422）画面に出なかった。空なら「旅人」（通る）
+  const nameNote = () => { const v = $('#player-name').value, c = RQ.nameCheck.check(v), bad = v.trim() !== '' && !c.ok;
+    $('#player-name-note').hidden = !bad; if (bad) $('#player-name-note').textContent = t('set.nameBad.' + c.code, { n: RQ.nameCheck.MAX }); return c; };
+  const nameNow = () => { const v = $('#player-name').value; if (v.trim() === '') return ''; const c = RQ.nameCheck.check(v); return c.ok ? c.name : (RQ.nameCheck.check(settings.playerName).ok ? settings.playerName : ''); };
+  $('#player-name').addEventListener('input', nameNote); nameNote();
   $('#share-url').value = settings.shareUrl; $('#share-auto').checked = settings.shareAuto !== false;
   $('#effect').value = settings.effect; $('#effect-v').textContent = settings.effect + ' %';
   $('#erg-on').checked = settings.ergOn !== false;
@@ -62,8 +102,10 @@
   $('#sfx-type').checked = !!settings.sfxType; $('#sfx-cue').checked = !!settings.sfxCue;
   RQ.music.setVolumes(settings); RQ.sfx.setOptions(settings);   // 音（renderer/audio/）：BGM と効果音の音量は別々。会話の音と合図は別に止められる。保存は rq.settings
   if (!D.HEROES[settings.rideHero]) settings.rideHero = D.HERO_ORDER[0];   // 職業を変える前の設定
+  // あとから出す主人公（D.HERO_LATER。2026-11-12 ユーザー判断 12b）を選んでいた設定は、戦士に戻す（記録・レベル・勲章は消さない）
+  for (const k of ['rideHero', 'trialHero']) if (settings[k] && !D.HERO_PLAY.includes(settings[k])) { settings[k] = D.HERO_PLAY[0]; saveJSON(SETTINGS_KEY, settings); }
   function saveSettings() {
-    Object.assign(settings, { ftp: +$('#ftp').value, hrMax: +$('#hr-max').value || 185, difficulty: $('#difficulty').value, weekGoal: $('#week-goal').value, gfx: $('#gfx').value, photos: $('#photos').checked, effect: +$('#effect').value, dots: +$('#dots').value, playerName: $('#player-name').value.trim().slice(0, 8), shareUrl: $('#share-url').value.trim(), shareAuto: $('#share-auto').checked, reportMode: $('#report-mode').value === 'server' ? 'server' : 'local',
+    Object.assign(settings, { ftp: +$('#ftp').value, hrMax: +$('#hr-max').value || 185, difficulty: $('#difficulty').value, weekGoal: $('#week-goal').value, gfx: $('#gfx').value, photos: $('#photos').checked, effect: +$('#effect').value, dots: +$('#dots').value, playerName: nameNow(), shareUrl: $('#share-url').value.trim(), shareAuto: $('#share-auto').checked, reportMode: $('#report-mode').value === 'server' ? 'server' : 'local',
       bgmVol: +$('#bgm-vol').value, sfxVol: +$('#sfx-vol').value, bgmOn: $('#bgm-on').checked, sfxOn: $('#sfx-on').checked, sfxType: $('#sfx-type').checked, sfxCue: $('#sfx-cue').checked, ergOn: $('#erg-on').checked });
     saveJSON(SETTINGS_KEY, settings);
     RQ.music.setVolumes(settings); RQ.sfx.setOptions(settings);
@@ -109,12 +151,26 @@
     const n = RQ.platform.ridesDelete ? await RQ.platform.ridesDelete({ url, owner: reportOwner() }) : null;
     note.textContent = n == null ? t('report.forgetFailed') : t('report.forgot', { n });
   };
-  $('#b-settings').onclick = () => { $('#settings').hidden = false; };
+  $('#b-settings').onclick = () => { $('#settings').hidden = false; showSelfGhosts(); };
+  // 設定：このブラウザ（アプリ版はこのパソコン）に残っている自分の走り（ゴースト）の数（2026-11-15 試走 U9・判断 36c：ユーザー「最近、ゴーストが全然走ってないような気がする」。
+  // 保存できているかを実機で見られるように）。今の道の網の版で使える本数と、いちばん新しい走りの日付・コース。読めないときは、残せないことが分かる文に
+  async function showSelfGhosts() {
+    const out = $('#self-ghosts'); if (!out) return;
+    const where = t(RQ.platform.kind === 'web' ? 'set.whereWeb' : 'set.whereApp');
+    let list = null;
+    try { list = RQ.platform.listGhosts ? await RQ.platform.listGhosts(net.version) : null; } catch (_) { list = null; }
+    if (!Array.isArray(list)) { out.textContent = t('set.selfGhostsNone', { where }); return; }
+    const own = list.filter(g => g && g.kind !== 'imported');
+    if (!own.length) { out.textContent = t('set.selfGhosts0', { where }); return; }
+    const g = own[0], d = new Date(g.date || 0), c = RQ.mapData.courses.find(x => x.id === g.course);
+    out.textContent = t('set.selfGhosts', { where, n: own.length, date: `${d.getMonth() + 1}/${d.getDate()}`, course: c ? c.name : (g.course || '') });
+  }
+  window.__rq.showSelfGhosts = showSelfGhosts;   // テスト用
   // 設定の言語：変えたら保存して読み込み直す（走っている間は変えない）
   $('#lang').value = I18N.lang;
   $('#lang').onchange = () => {
     if (run || rideS || trialOn) { $('#lang').value = I18N.lang; return; }
-    I18N.save(localStorage, $('#lang').value); location.reload();
+    I18N.save(STORE, $('#lang').value); location.reload();
   };
   // 記録の書き出しと読み込み（renderer/platform/backup.js。2026-10-23 ユーザー要望）。読み込みは、今の記録を消す前に確かめ、終わったら画面を読み込み直す
   const backupNote = t => { $('#backup-note').textContent = t; };
@@ -122,7 +178,7 @@
     try {
       saveSettings();
       const p = await RQ.platform.backupGet(), BK = RQ.backup;
-      const name = await RQ.platform.saveBackup(BK.toText(BK.build({ ls: BK.collectLs(localStorage), ghosts: p.ghosts, shareKeys: p.shareKeys, from: RQ.platform.kind })), BK.fileName());
+      const name = await RQ.platform.saveBackup(BK.toText(BK.build({ ls: BK.collectLs(STORE), ghosts: p.ghosts, shareKeys: p.shareKeys, from: RQ.platform.kind })), BK.fileName());
       backupNote(name ? t('backup.saved', { name: String(name).split(/[\\/]/).pop() }) : t('backup.canceled'));
     } catch (e) { backupNote(t('backup.saveFailed', { msg: e.message })); }
   };
@@ -145,7 +201,7 @@
     const s = RQ.backup.summary(p), when = s.created ? new Date(s.created).toLocaleString(I18N.lang === 'ja' ? 'ja-JP' : 'en-GB') : t('backup.noDate');
     if (!confirm(t('backup.confirm', { when, name: s.name ? t('backup.confirmName', { name: s.name }) : '', runs: s.runs, ghosts: s.ghosts }))) { backupNote(t('backup.canceled')); return; }
     try {
-      RQ.backup.restoreLs(localStorage, p.ls);
+      RQ.backup.restoreLs(STORE, p.ls);
       await RQ.platform.backupSet({ ghosts: p.ghosts, shareKeys: p.shareKeys });
       backupNote(t('backup.loaded'));
       setTimeout(() => location.reload(), 600);
@@ -197,6 +253,7 @@
   const KINDS = ['trainer', 'hr', 'pm'], SCAN_MS = 4000;
   let pickAll = null;   // { found: { kind: [{ id, name }] }, sel: { kind: id }, kind: 今探している種類, busy }
   $('#b-connect').onclick = async () => {
+    if (!RQ.platform.ownPicker && !navigator.bluetooth && RQ.platform.showNote) RQ.platform.showNote();   // つなげないブラウザ：案内の帯を出し直す（B6）
     if (!RQ.platform.ownPicker) { await TR.connect(); return; }
     if (pickAll) return;
     pickAll = { found: { trainer: [], hr: [], pm: [] }, sel: {}, kind: null, busy: false, done: false };
@@ -252,10 +309,11 @@
   // ブラウザ版：トレーナーとは別に1台ずつ（心拍ベルトは、つながっている間はトレーナーの心拍より優先。パワーメーターは、パワーと回転数をこちらから取り、ERG の目標を補正する。2026-10-24）
   $('#b-hr').onclick = () => TR.connectHr();
   $('#b-pm').onclick = () => TR.connectPm();
-  const moreBtns = () => { const on = !RQ.platform.ownPicker && S.src === 'ble'; $('#b-hr').hidden = !on; $('#b-pm').hidden = !on; };
+  const moreBtns = () => { const on = !RQ.platform.ownPicker && S.src === 'ble'; $('#b-hr').hidden = !on; $('#b-pm').hidden = !on;
+    $('#bar').classList.toggle('hr-on', !!S.hrDevice); $('#bar').classList.toggle('pm-on', !!S.pmDevice); };   // つながっている機器（スマホの帯で、つながっていない物のボタンを出す。phone.css。2026-11-15 判断 32b）
   $('#b-hr').textContent = t('bar.hrMore'); $('#b-hr').dataset.i18n = 'bar.hrMore'; $('#b-pm').textContent = t('bar.pmMore'); $('#b-pm').dataset.i18n = 'bar.pmMore';
   moreBtns(); TR.onChange(moreBtns);
-  $('#b-sim').onclick = () => TR.startSim();
+  $('#b-sim').onclick = () => { TR.startSim(); if (RQ.platform.hideNote) RQ.platform.hideNote(); };   // 案内の帯を閉じる（B10）
   /* ---------- トレーナーの補正（スピンダウン。2026-10-24 ユーザー判断） ----------
      FTMS の Spin Down Control に対応する機種なら、ゲームの中で案内して行う（trainer.js の spinDown。S.cal の phase を見て窓を描き替える）。
      対応しない機種は、メーカーのアプリで行うよう案内だけ出す。初めてつないだトレーナーと、CAL_DAYS 日していないトレーナーには、
@@ -338,9 +396,12 @@
   // 新しい走り（旅・フリーライド・レース・試練）を始める前に、前の走りを片付ける。ふだんは選ぶ画面を通るので何も残っていないが、
   // テスト用の入口（__rq.startRide など）から続けて入ると、前の 3D の世界が残り、無くなった画面の要素をさわって落ちていた（撮影で見つかった）
   function leaveRun() { run = null; rideS = null; trialOn = false; feeling = false; swap(null); endWorld(); }
+  // 指で押す画面（キーボードが無い）では、キーの文（Esc・E キー）を出さない（2026-11-12 売る前の見直し B8）
+  function touchOnly() { return !!(window.matchMedia && matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches); }
   function setPaused(p) {
     paused = p && !!(run || trialOn || rideS);
     $('#pause').hidden = !paused;
+    $('#pause .hint').textContent = t(touchOnly() ? 'pause.hintTouch' : 'pause.hint');
     $('#b-quit').textContent = trialOn ? t('pause.quitTrial') : t('pause.quit');
     if (paused) TR.setGrade(0);
     showErgBtn(); showCourseBtn();
@@ -354,7 +415,8 @@
   const ergNow = () => (rideS ? rideErg() : settings.ergOn !== false);
   const ergSwitchable = () => !!((run && !run.done) || (rideS && !rideS.race && view && view.setMode)) && !trialOn && !(run && run.trial);
   const terrainGrade = () => (world && world.grade ? world.grade() : view && view.hudInfo ? (view.hudInfo() || {}).grade || 0 : 0);   // 今いる所の地形の勾配
-  U.setLoadMode({ on: () => (rideS ? true : settings.ergOn !== false), grade: terrainGrade, effect: () => settings.effect / 100 });
+  // 負荷の命令を受けつけないトレーナー（「受けつけません」の間。trainer.js の loadRefused）は、ERG オフと同じ扱い（2026-11-15 ユーザー判断 27a：戦闘の合致率は出ているパワーも目標と比べる。HUD は「ERG オフ」）。受けつけたら戻る
+  U.setLoadMode({ on: () => !S.loadRefused && (rideS ? true : settings.ergOn !== false), grade: terrainGrade, effect: () => settings.effect / 100 });
   window.__rq.terrainGrade = terrainGrade;   // テスト用
   function toggleErg() {
     if (!ergSwitchable()) return false;
@@ -363,23 +425,27 @@
     saveJSON(SETTINGS_KEY, settings); TR.note('ergMode', ergNow() ? 'on' : 'off'); showErgBtn();
     return true;
   }
-  function showErgBtn() { const b = $('#b-erg'); b.hidden = !ergSwitchable(); b.textContent = t(ergNow() ? 'pause.ergOn' : 'pause.ergOff'); }
+  function showErgBtn() { const b = $('#b-erg'); b.hidden = !ergSwitchable(); b.textContent = t((ergNow() ? 'pause.ergOn' : 'pause.ergOff') + (touchOnly() ? 'Touch' : '')); }
   $('#b-erg').onclick = () => toggleErg();
   window.__rq.toggleErg = toggleErg; window.__rq.ergNow = ergNow;   // テスト用
-  // 仮（試走用。2026-10-24）：時間帯を変えるボタン（一時停止の窓）。押すたびに 自動 → 朝 → 昼 → 夕方 → 夜 → 自動。
-  // window.__rq.hour（view3d.js が読む）に時刻を固定する。自動は固定を外す。旅・フリーライド・試練・レースを始めるたびに自動に戻す（hourReset）。
-  // あとで消すか、設定に移す
-  const HOURS = [[null, 'pause.hourAuto'], [7, 'pause.hourMorning'], [12, 'pause.hourNoon'], [18, 'pause.hourEvening'], [22, 'pause.hourNight']];
-  let hourIdx = 0;
-  const showHour = () => { $('#b-hour').textContent = t('pause.hour', { when: t(HOURS[hourIdx][1]) }); };
-  const hourReset = () => { hourIdx = 0; window.__rq.hour = null; showHour(); };
-  $('#b-hour').onclick = () => { hourIdx = (hourIdx + 1) % HOURS.length; window.__rq.hour = HOURS[hourIdx][0]; showHour(); };
-  showHour();
-  // 試し（2026-10-26 ユーザー判断）：戦士のフィールドの姿を、ピクセル化したローポリ（3D）にするか、今のドット絵の板にするか。既定は 3D。戦士以外は、どちらでも板
+  // 走り始めの空の時刻（2026-11-12 ユーザー判断 6a：一時停止の窓の「時間帯」ボタンはやめ、いつも自動。始めた実際の時刻の分で、始まりの時間帯を決める。tod.js の startSec）。
+  // window.__rq.todStartSec か localStorage の rq.todStart に秒を入れると、その時刻から始める（紹介動画・撮影の道具が、いつも朝から撮るため。tools/screens.js・promo.js）。
+  // window.__rq.hour（時刻の固定。テスト用）は走り始めに外す
+  function todStart() {
+    if (window.__rq.todStartSec != null) return +window.__rq.todStartSec;
+    try { const v = localStorage.getItem('rq.todStart'); if (v != null && v !== '' && isFinite(+v)) return +v; } catch (_) {}
+    if (navigator.webdriver) return 0;   // 自動で動かしているとき（Playwright の撮影・確かめの道具）は、今までどおり朝から（撮るたびに空が変わらないように）
+    return RQ.tod.startSec(new Date().getMinutes());
+  }
+  // 試しの切り替え（2026-11-15 試走 U8：ユーザー「設定から時間変更をなくしちゃったから、40分にならないと確かめられないね」）：URL の ?dbghour=21 などで、島の時刻をずっとその時刻に固定する
+  // （0〜24。小数も可。旅・フリーライド・試練の間ずっと。走り始めでも外れない）。?dbg3d= と一緒に使える。付けないときは何も変わらない（走り始めの分で決まる）
+  const DBG_HOUR = (() => { try { const v = new URLSearchParams(location.search).get('dbghour'); return v != null && v !== '' && isFinite(+v) ? ((+v % 24) + 24) % 24 : null; } catch (_) { return null; } })();
+  if (DBG_HOUR != null) window.__rq.hour = DBG_HOUR;
+  function hourReset() { window.__rq.hour = DBG_HOUR; RQ.tod.sec = todStart(); }
+  // 主人公の表示：3D か、ドット絵の板（軽い）か。既定は 3D（2026-10-26 ユーザー判断）。2026-11-12 ユーザー判断 6a で、一時停止の窓の「主人公：3D（試し）」から設定の窓へ移した
   RQ.hero3d.enabled = settings.hero3d !== false;
-  const showHero3d = () => { $('#b-hero3d').textContent = t('pause.hero3d', { v: t(RQ.hero3d.enabled ? 'pause.hero3dOn' : 'pause.hero3dOff') }); };
-  $('#b-hero3d').onclick = () => { RQ.hero3d.enabled = !RQ.hero3d.enabled; settings.hero3d = RQ.hero3d.enabled; saveJSON(SETTINGS_KEY, settings); showHero3d(); };
-  showHero3d();
+  $('#hero3d-sel').value = RQ.hero3d.enabled ? '3d' : '2d';
+  $('#hero3d-sel').onchange = () => { RQ.hero3d.enabled = $('#hero3d-sel').value !== '2d'; settings.hero3d = RQ.hero3d.enabled; saveJSON(SETTINGS_KEY, settings); };
   // タッチの画面（ブラウザ版の iPad など）：Esc の代わりの一時停止のボタン（走っている間だけ出す）と、分かれ道の矢印を押して曲がる向きを選ぶ（Space の代わり）
   $('#b-pause').onclick = () => setPaused(true);
   screen.addEventListener('click', e => {
@@ -389,12 +455,13 @@
   // 一時停止の「終わる」：まとめへ。途中で例外が出ても、3D を止めてタイトルへ（走り続けない。2026-10-24 ユーザー指摘）
   $('#b-quit').onclick = () => {
     setPaused(false);
+    const r0 = rec;   // まとめで例外が出ても、FIT だけは書き出す（2026-11-11 見直し A1）
     try {
       if (trialOn || (run && run.trial && !run.closed)) finishTrial(); else if (rideS && rideS.race) finishRace(false);
       else finishOuting(run ? !!run.done : rideS ? !!rideS.timeUp : true);
     } catch (e) {
       console.error('まとめを出せなかった', e);
-      run = null; rec = null; rideS = null; outing = null; freeSeg = null; trialOn = false; endWorld(); showSelect();
+      run = null; rec = null; rideS = null; outing = null; freeSeg = null; trialOn = false; endWorld(); showSelect(); rescueFit(r0);
     }
   };
   // 分かれ道の矢印：スペースで曲がる向きが入れ替わる。つながずに試すモードはキーを使わない（指定したパワーとケイデンスのまま走る。2026-10-21 ユーザー判断）
@@ -412,10 +479,13 @@
   const buildText = () => { const b = RQ.build; if (!b || !b.commit) return ''; const d = new Date(b.at), z = n => String(n).padStart(2, '0');
     return t('sel.build', { commit: b.commit + (b.dirty ? '+' : ''), when: `${d.getMonth() + 1}/${d.getDate()} ${z(d.getHours())}:${z(d.getMinutes())}` }); };
   if (buildText()) { $('#build-tag').textContent = buildText(); $('#build-tag').hidden = false; }
+  $('#version-tag').textContent = t('set.version', { v: RQ.version || '' });   // アプリの版（V1。renderer/version.js）
+  // 遊び方・プライバシーポリシー・利用規約（2026-11-12 売る前の見直し B4・H2。ブラウザ版は新しいタブ、アプリ版は外のブラウザ。platform/pages.js の決まった URL だけ）
+  document.querySelectorAll('#settings [data-page]').forEach(b => { b.onclick = () => { if (RQ.platform.openPage) RQ.platform.openPage(b.dataset.page); }; });
 
   /* ---------- 挑戦者と時間を選ぶ ---------- */
   function showSelect() {
-    if (!resumeAsk) clearResume();   // 選ぶ画面に戻った＝その走りは終わった（読み直したあと、続きを聞いている間は残す）
+    if (!resumeAsk || resumeSaving) resumeDone();   // 選ぶ画面に戻った。控えそのもの（rq.resume）は、FIT を書けたとき・「捨てる」・次の走りの控えで消える（2026-11-11 見直し A1：前はここで消し、FIT が書けなかった走りが残らなかった）
     run = null; rec = null; trialOn = false; rideS = null; outing = null; freeSeg = null; swap(null); endWorld(); U.setBg('islandMap');
     screen.innerHTML = '';
     const wrap = el('div', 'select');
@@ -450,14 +520,14 @@
     wrap.appendChild(mrow);
     // 挑戦者：4人ずつ「1 2」のページで切り替える（2026-10-27 ユーザー判断。コースを選ぶ画面と同じ形）。2ページ目の残りの枠は、まだ選べない主人公（Coming soon。村人の正面の絵を暗くして出す）
     const pageRow = el('div', 'minutes hero-pages'), row = el('div', 'heroes');
-    const slots = [...D.HERO_ORDER, ...HERO_SOON.map(id => ({ soon: id }))], pages = Math.ceil(slots.length / HERO_PER);
+    const slots = [...D.HERO_PLAY, ...HERO_SOON.map(id => ({ soon: id }))], pages = Math.ceil(slots.length / HERO_PER);
     function heroPageShow(n) {
       heroPage = n; row.innerHTML = '';
       pageRow.querySelectorAll('button').forEach((x, i) => x.classList.toggle('on', i === n));
       for (const s of slots.slice(n * HERO_PER, (n + 1) * HERO_PER)) {
         if (s.soon) {
           const card = el('div', 'win hero-card soon');
-          card.innerHTML = `<img alt=""><div class="name">${(RQ.talks.NPCS[s.soon] || { n: '' }).n}</div><div class="plan">Coming soon</div>`;
+          card.innerHTML = `<img alt=""><div class="name">${(D.HEROES[s.soon] || RQ.talks.NPCS[s.soon] || { n: '' }).n}</div><div class="plan">Coming soon</div>`;   // 枠の絵は、その主人公自身の正面の絵を暗くして
           U.setSprite(card.querySelector('img'), s.soon, 'front', 0, 0.85);
           row.appendChild(card); continue;
         }
@@ -466,7 +536,7 @@
         const hp = heroProg(id);
         const pn = D.PLANS[h.plan].n;
         card.innerHTML = `<img alt=""><div class="name">${h.n}</div><div class="plan">${pn.length >= 7 && !(RQ.i18n && RQ.i18n.lang === 'en') ? `<span class="long">${pn}</span>` : pn}</div>`
-          + `<div class="lv">${hp.round > 1 ? t('sel.legend') : ''}Lv ${hp.level}・${D.PHASES[hp.level - 1]}<br>${t('sel.toBoss', { m: toBoss(hp) })}</div>`
+          + `<div class="lv">${hp.round > 1 ? t('sel.legend') : ''}Lv ${hp.level}${t('ui.sep')}${D.PHASES[hp.level - 1]}<br>${t('sel.toBoss', { m: toBoss(hp) })}</div>`
           + `<div class="card-buttons"><button class="go">${t('sel.go')}</button></div>`;
         U.setSprite(card.querySelector('img'), id, 'front', 0, 0.85);
         card.onclick = () => showCourses({ mode: 'quest', hero: id });   // カードのどこを押しても、コースを選ぶ画面へ（2026-10-22 ユーザー判断。［旅に出る］はキーで選ぶとき用に残す）
@@ -476,18 +546,57 @@
     for (let i = 0; i < pages; i++) { const b = el('button', 'min page-btn'); b.textContent = String(i + 1); b.onclick = () => heroPageShow(i); pageRow.appendChild(b); }
     if (pages < 2) pageRow.hidden = true;
     heroPageShow(Math.min(heroPage, pages - 1));
+    pageRow.querySelectorAll('button').forEach((b, i) => { const f0 = b.onclick; b.onclick = () => { f0(); fitSelect(wrap); }; });
     wrap.appendChild(pageRow);
     wrap.appendChild(row);
-    wrap.appendChild(el('p', 'hint', t('sel.hint')));
+    wrap.appendChild(el('p', 'hint', t(touchOnly() ? 'sel.hintTouch' : 'sel.hint')));   // 指で押す画面では「Esc で一時停止」を出さない（B8）
     const recs = loadJSON(RECORD_KEY, []);
     if (recs.length) { const r0 = recs[0]; wrap.appendChild(el('p', 'hint', t('sel.last', { date: r0.date, hero: (D.HEROES[r0.hero] || { n: '' }).n, min: r0.min, km: RQ.units.dist(+r0.km), w: r0.avgW }) + (r0.tss != null ? `・TSS ${r0.tss}` : ''))); }
     screen.appendChild(wrap);
-    if (buildText()) screen.appendChild(el('div', 'build-tag', buildText()));
+    fitSelect(wrap);
+    selWrap = wrap;
+    for (const ms of [200, 700, 1500, 3000]) setTimeout(() => fitSelect(wrap), ms);   // 字・絵が読み終わって大きさが変わったとき（見落とさないよう、始めの数秒だけ測り直す）
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitSelect(wrap));   // 字の形（ウェブフォント）が読めると、文の行が増えることがある（あとから読む字は下の loadingdone）
+    if (window.ResizeObserver) { let q = 0; new ResizeObserver(() => { cancelAnimationFrame(q); q = requestAnimationFrame(() => fitSelect(wrap)); }).observe(wrap); }   // 窓の大きさ・スライダーの帯が出たとき
+    if (buildText()) {   // 右下の版の印。オープンベータの間は、その前に「ベータテスト中（12/31 まで）」（28a。RQ.openBeta＝renderer/version.js の 1 か所）。スマホでは版の印を隠し、ベータの文だけ
+      const tag = el('div', 'build-tag');
+      if (RQ.openBeta) { const bt = el('span', 'beta-tag', t('sel.beta')); bt.appendChild(el('span', 'beta-until', t('sel.betaUntil'))); tag.appendChild(bt); }
+      tag.appendChild(el('span', 'build-id', buildText()));
+      screen.appendChild(tag);
+    }
     view = { tick() { TR.setGrade(testGrade); } };
+    if (resumeAsk && !resumeSaving) askResume(resumeAsk);   // 前の走りを聞いている途中に選ぶ画面を描き直した（設定を閉じたなど）：もう一度聞く
+    else storeWarn();
+  }
+  // 記録が残らない・書けなかったことを、1 回だけ知らせる（2026-11-11 見直し A7）
+  let memWarned = false;
+  function storeWarn() {
+    if (STORE.mem && !memWarned) { memWarned = true; U.pickWin(screen, { title: t('store.memTitle'), note: t('store.mem'), buttons: [['OK', null]] }); }
+    else if (saveFailed && !saveWarned) { saveWarned = true; U.pickWin(screen, { title: t('store.fullTitle'), note: t('store.full'), buttons: [['OK', null]] }); }
+  }
+
+  // 選ぶ画面を画面の高さに収める（2026-11-12 売る前の見直し B3：1366×650・1280×720・iPad 1180×820 などで「旅に出る」が画面の下に隠れていた）。
+  // 「旅に出る」のボタンが見えるまで、主人公の絵とロゴを同じ割合で小さくする（下限 30%）。それでも入らない画面（スマホの縦・横）は、元の大きさのまま縦にずらせる
+  let selWrap = null;
+  if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => fitSelect(selWrap));
+  function fitSelect(wrap) {
+    if (!wrap || !wrap.isConnected) return;
+    const imgs = [...wrap.querySelectorAll('.hero-card img')], logo = wrap.querySelector('.logo');
+    imgs.forEach(i => { if (!i.dataset.h0) i.dataset.h0 = i.style.height; });
+    if (logo) logo.style.height = '';
+    const logoH = logo ? logo.getBoundingClientRect().height : 0;
+    const set = k => {
+      imgs.forEach(i => { const m = /^([\d.]+)([a-z%]+)$/.exec(i.dataset.h0 || ''); if (m) { i.style.height = (m[1] * k).toFixed(2) + m[2]; i.style.setProperty('--h0', i.style.height); } });
+      if (logo && logoH) logo.style.height = k < 1 ? `${Math.round(logoH * Math.max(k, 0.5))}px` : '';
+    };
+    const fits = () => { const go = wrap.querySelector('.hero-card .go'); if (!go) return true; const w = wrap.getBoundingClientRect(); return go.getBoundingClientRect().bottom <= w.bottom - 4 && wrap.scrollTop === 0; };
+    let k = 1; set(k);
+    while (!fits() && k > 0.3) { k = Math.round((k - 0.05) * 100) / 100; set(k); }
+    if (!fits()) set(1);   // 小さくしても入らない（スマホの縦・横）：縮めても得が無いので元の大きさに戻し、縦にずらして見る
   }
 
   // 主人公選びのページ（2026-10-27 ユーザー判断）：1ページ 4 人。HERO_SOON はまだ選べない枠（村人の絵 assets/npc/*.png を暗くして「Coming soon」）
-  const HERO_PER = 4, HERO_SOON = [];   // 2026-10-27：侍・傭兵を選べるようにしたので、Coming soon の枠は無い（盗賊の枠はやめた）
+  const HERO_PER = 4, HERO_SOON = D.HERO_LATER;   // まだ選べない枠＝あとから出す主人公（data.js の HERO_LATER。2026-11-12 ユーザー判断 12b。2026-10-27〜11-12 は空だった）
   let heroPage = 0;
   // 今日の時間（15分刻み）を選ぶ列
   function minutesRow() {
@@ -508,7 +617,7 @@
     const wrap = el('div', 'select collection');
     wrap.appendChild(el('h2', null, t('gear.title')));
     const art = window.RQ.itemArt || {};   // 絵が届いた装備（assets/items/manifest.js）
-    for (const id of D.HERO_ORDER) {
+    for (const id of D.HERO_PLAY) {   // 選べる主人公だけ（あとから出す主人公の装備は、出たときに見える。12b）
       const hp = heroProg(id), got = new Set(D.itemsOf(id, hp.best || 1).map(it => it.id));
       const sec = el('div', 'win col-hero');
       sec.appendChild(el('div', 'col-name', `${D.HEROES[id].n}（${D.PLANS[D.HEROES[id].plan].n}）　${got.size} / ${D.ITEMS[id].length}`));
@@ -573,7 +682,7 @@
       // 走るキャラ
       const hrow = el('div', 'minutes');
       hrow.appendChild(el('span', null, t('course.rider')));
-      for (const id of D.HERO_ORDER) {
+      for (const id of D.HERO_PLAY) {
         const b = el('button', 'min' + (id === settings.rideHero ? ' on' : '')); b.textContent = D.HEROES[id].n;
         b.onclick = () => { settings.rideHero = id; saveJSON(SETTINGS_KEY, settings); hrow.querySelectorAll('button.who').forEach(x => x.classList.toggle('on', x === b)); };
         b.classList.add('who');
@@ -606,7 +715,7 @@
     const all = RQ.mapData.courses, PER = 6, pages = Math.ceil(all.length / PER);
     let sel = courseOf(settings.courseId), page = Math.floor(Math.max(0, all.indexOf(sel)) / PER);
     const cards = new Map();
-    const go = () => (inWin ? o.onPick(sel.id, side) : quest ? startRun(o.hero, sel.id, side) : startRide(sel.id, side));
+    const go = () => (inWin ? o.onPick(sel.id, side) : askTrainer(() => (quest ? startRun(o.hero, sel.id, side) : startRide(sel.id, side))));
     const startBtn = el('button', 'go-btn'); startBtn.textContent = t(inWin ? 'course.switchGo' : 'course.start');
     startBtn.onclick = e => { e.stopPropagation(); go(); };
     const showOnMap = () => U.drawMap(mapCv, net, { hi: sel.roads.map(n => net.byName.get(n)), lineW: 4 });
@@ -777,7 +886,7 @@
     wrap.appendChild(info);
     const hrow = el('div', 'minutes');
     hrow.appendChild(el('span', null, t('course.rider')));
-    for (const id of D.HERO_ORDER) {
+    for (const id of D.HERO_PLAY) {
       const b = el('button', 'min who' + (id === settings.rideHero ? ' on' : '')); b.textContent = D.HEROES[id].n;
       b.onclick = () => { settings.rideHero = id; saveJSON(SETTINGS_KEY, settings); hrow.querySelectorAll('button.who').forEach(x => x.classList.toggle('on', x === b)); };
       hrow.appendChild(b);
@@ -800,6 +909,7 @@
     } catch (_) { return []; }
   }
   async function startRace() {
+    if (resumeHold()) return;   // 読み直したあと、前の走りをどうするか選ぶまで（と、保存のまとめを出し終えるまで）は新しく走り始めない（85B）
     const RC = RQ.race, course = raceCourse(), laps = RC.RACE.laps, su = RC.setup(net, course, laps), st = raceStat(laps);
     const mass = RQ.ui.massKg();
     const mineTime = st.last || RC.estimateTime(net, course, U.ftp(), laps, mass);   // 自分のタイム：前回、無ければ FTP からの見込み
@@ -813,7 +923,7 @@
     if (field.length < 1) return showSelect();
     leaveRun();
     rideS = { race: { course, laps, su, field, hero: settings.rideHero, mineTime }, course, side: 'right', heroId: settings.rideHero, minutes: 180 };
-    rec = newRec(); RQ.tod.sec = 0; hourReset();
+    rec = newRec(); hourReset();
     swap(RQ.views.ride(screen, { net, name: course.name, heroId: rideS.heroId, effect: settings.effect / 100, mode: 'grade', dots: dotsNow(),
       race: { su, ghosts: field, laps, countdown: RC.RACE.countdown } },
       { onGo: () => { rec = newRec(); photo = newPhoto('race', t('race.photo', { course: course.name })); }, onEnd: r => finishRace(true, r) }));
@@ -870,7 +980,9 @@
   }
 
   async function startRide(courseId, side = 'right') {
-    RQ.tod.sec = 0; hourReset();   // 空の時刻は、走り始めからの経過（朝から）
+    if (resumeHold()) return;   // 読み直したあと、前の走りをどうするか選ぶまで（と、保存のまとめを出し終えるまで）は新しく走り始めない（85B）
+    if (RQ.platform.hideNote) RQ.platform.hideNote();   // 走り始めたら、つなげない案内の帯を閉じる（B10）
+    hourReset();   // 空の時刻は、走り始めた時刻の分で決めた所から（tod.js の startSec）
     const course = courseOf(courseId), start = RQ.roadnet.courseStart(net, course, side), { ghosts, oncoming } = await pickGhosts(course, side, start, settings.minutes);
     leaveRun();
     rideS = { course, side, heroId: settings.rideHero, minutes: settings.minutes };
@@ -914,12 +1026,35 @@
   // 選んだ主人公で走り、ペースメーカーにはその職業を並べず、試練のあとの1戦と、続けて走る旅の最初の候補もその主人公
   function pickTrialHero() {
     if (screen.querySelector('.hero-pick')) return;
-    U.heroPick(screen, { hero: settings.trialHero || D.HERO_ORDER[0], minuteList: [], title: t('trial.who'), go: t('trial.go'),
-      heroes: D.HERO_ORDER.map(id => { const hp = heroProg(id); return { id, lv: `Lv ${hp.level}・${D.PLANS[D.HEROES[id].plan].n}` }; }),
-      onGo: id => { settings.trialHero = id; saveJSON(SETTINGS_KEY, settings); showTrial(id); }, onBack: () => {} });
+    healthNotice('rq.healthTrialSeen', pickTrialHero2);   // 試練の前の健康の注意（最初の 1 回。H1）。見たことがあれば、すぐ選ぶ窓へ
+  }
+  function pickTrialHero2() {
+    if (screen.querySelector('.hero-pick')) return;
+    U.heroPick(screen, { hero: settings.trialHero || D.HERO_PLAY[0], minuteList: [], title: t('trial.who'), go: t('trial.go'),
+      heroes: D.HERO_PLAY.map(id => { const hp = heroProg(id); return { id, lv: `Lv ${hp.level}${t('ui.sep')}${D.PLANS[D.HEROES[id].plan].n}` }; }),
+      onGo: id => { settings.trialHero = id; saveJSON(SETTINGS_KEY, settings); askTrainer(() => showTrial(id)); }, onBack: () => {} });
+  }
+  // 走り始める前に、トレーナーにつながっているか（2026-11-12 売る前の見直し B1：つながず「つながずに試す」もオフのままスタートすると、
+  // 0 W で止まった旅が始まり、案内は右端の小さな「止まっています」だけだった）。つながっている・試しているなら、そのまま go
+  function askTrainer(go) {
+    if (TR.state.src !== 'none') return go();
+    if (document.querySelector('.start-ask')) return;
+    const canBt = !!(RQ.platform.ownPicker || navigator.bluetooth);
+    const m = el('div', 'modal start-ask'), box = el('div', 'box');
+    box.appendChild(el('h2', null, t('ask.title')));
+    box.appendChild(el('p', 'hint', t(canBt ? 'ask.text' : 'ask.textNoBt')));
+    const close = () => m.remove();
+    const btns = el('div', 'ask-btns');
+    if (canBt) { const c = el('button', 'ask-connect'); c.textContent = t('ask.connect'); c.onclick = () => { close(); $('#b-connect').click(); }; btns.appendChild(c); }   // つないだら、もう一度スタートを押す
+    const s = el('button', 'ask-sim'); s.textContent = t('ask.sim'); s.onclick = () => { close(); $('#b-sim').click(); go(); }; btns.appendChild(s);
+    const b = el('button', 'ask-back'); b.textContent = t('ask.back'); b.onclick = close; btns.appendChild(b);
+    box.appendChild(btns); m.appendChild(box); document.body.appendChild(m);
+    (canBt ? box.querySelector('.ask-connect') : s).focus();
   }
   function showTrial(heroId = settings.trialHero) {
-    leaveRun(); RQ.tod.sec = 0; hourReset();
+    if (resumeHold()) return;   // 読み直したあと、前の走りをどうするか選ぶまで（と、保存のまとめを出し終えるまで）は新しく走り始めない（85B）
+    leaveRun(); hourReset();
+    if (RQ.platform.hideNote) RQ.platform.hideNote();   // 案内の帯を閉じる（B10）
     trialHero = D.HEROES[heroId] ? heroId : D.HERO_ORDER[0];
     trialOn = true; trialInfo = null; rec = newRec();
     outing = { parts: [], hero: trialHero, course: 'trial' }; newOutingTalks();   // 試練のあと続けて走っても、記録・FIT・まとめは1つ（2026-10-28 ユーザー判断）
@@ -987,6 +1122,7 @@
 
   /* ---------- 1戦だけ（練習）。選ぶ画面のボタンはなくした（2026-10-22 ユーザー判断）。テストとスクショ用に __rq.practice で残す ---------- */
   function practice(heroId, foe, setNo) {   // foe・setNo：相手とプランのセットを決めて試すとき（テスト用）
+    if (resumeHold()) return;   // 読み直したあと、前の走りをどうするか選ぶまで（と、保存のまとめを出し終えるまで）は新しく走り始めない（85B）
     const setup = C.practiceSetup(heroId, Math.random, setNo);
     if (foe) setup.waves.forEach(w => { if (w.foes.length === 1) w.foes = [foe]; });
     leaveRun(); practiceDist = 0;
@@ -998,7 +1134,9 @@
   /* ---------- その日の旅 ---------- */
   let questGhost = null;   // 旅で走っているコースと向き（ゴーストの保存に使う）
   async function startRun(heroId, courseId = settings.courseId, side = 'right') {
-    RQ.tod.sec = 0; hourReset();   // 空の時刻は、走り始めからの経過（朝から）
+    if (resumeHold()) return;   // 読み直したあと、前の走りをどうするか選ぶまで（と、保存のまとめを出し終えるまで）は新しく走り始めない（85B）
+    if (RQ.platform.hideNote) RQ.platform.hideNote();   // 案内の帯を閉じる（B10）
+    hourReset();   // 空の時刻は、走り始めた時刻の分で決めた所から（tod.js の startSec）
     const course = courseOf(courseId), start = RQ.roadnet.courseStart(net, course, side), { ghosts, oncoming } = await pickGhosts(course, side, start, settings.minutes);
     leaveRun();
     questGhost = { course: course.id, side };
@@ -1062,7 +1200,7 @@
     const freeWin = () => U.pickWin(host, { title: t('more.free'), note: t('more.freeNote'),
       buttons: [['ERG', () => onA('erg')], [t('more.grade'), () => onA('grade')], [t('more.back'), more]] });
     const heroWin = () => U.heroPick(host, { minutes: settings.minutes, minuteList: C.MINUTES, hero: run ? run.heroId : rideS ? rideS.heroId : null,   // 最初は今走っているキャラ
-      heroes: D.HERO_ORDER.map(id => { const hp = heroProg(id); return { id, lv: `Lv ${hp.level}・${t('sel.toBoss', { m: toBoss(hp) })}` }; }),
+      heroes: D.HERO_PLAY.map(id => { const hp = heroProg(id); return { id, lv: `Lv ${hp.level}${t('ui.sep')}${t('sel.toBoss', { m: toBoss(hp) })}` }; }),
       onGo: (heroId, minutes) => { settings.minutes = minutes; saveJSON(SETTINGS_KEY, settings); onB(heroId, minutes); }, onBack: more });
     top();
   }
@@ -1132,6 +1270,7 @@
     // フリーライドと旅は、位置と標高も
     const a = rec.acc, ex = world ? world.extras(view && (view.lapKind ? view.lapKind() : view.kind)) : view && view.extras ? view.extras() : null;
     if (ex) v = ex.v;
+    if (S.src === 'sim') rec.sim = true;   // 「つながずに試す」で走った（きつさを聞かない。B9）
     a.p += S.power * dt; a.c += S.cad * dt; a.hr += (S.hr || 0) * dt; a.s += v * dt; a.n += dt;
     while (a.n >= 1) {   // 早送りのときは1回で数秒ぶん進むので、平均を残りの時間にも持ち越す
       const p = a.p / a.n, c = a.c / a.n, hr = a.hr / a.n, sp = a.s / a.n;
@@ -1204,8 +1343,8 @@
   // 月のレポート（試作）：走りごとの数値（monthly.js の rideMetrics）を手元に残し、B ならサーバーにも上げる
   const RIDES_KEY = 'rq.rides', OWNER_KEY = 'rq.reportOwner';
   function reportOwner() {   // B の持ち主の合言葉（このパソコンで作る。記録の書き出しに入るので、別のパソコンへも持っていける）
-    let k = null; try { k = localStorage.getItem(OWNER_KEY); } catch (_) {}
-    if (!/^[0-9a-f]{64}$/.test(k || '')) { k = [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join(''); try { localStorage.setItem(OWNER_KEY, k); } catch (_) {} }
+    let k = null; try { k = STORE.getItem(OWNER_KEY); } catch (_) {}
+    if (!/^[0-9a-f]{64}$/.test(k || '')) { k = [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join(''); try { STORE.setItem(OWNER_KEY, k); } catch (_) {} }
     return k;
   }
   function saveRideMetrics(samples, startMs, ftp, kind) {
@@ -1252,14 +1391,27 @@
   // FTP を ◀ ▶ と同じ 5 W 刻みで上げ下げする（範囲も同じ。変えた値が次の既定値）。まとめに「FTP を ○ W にしました」と出す。旅を含むまとめだけ
   const FEEL = [['easy', 1], ['ok', 0], ['hard', -1], ['max', -2]];   // FTP_STEP の何倍か
   let feeling = false;   // 選んでいる間は、時計と記録を止める
+  // きつさを聞くのは、ちゃんと走った旅だけ（2026-11-12 売る前の見直し B9：「つながずに試す」で 2〜3 分走ってやめても聞いて、FTP を ±5 W していた）。
+  // 記録が 10 分未満、または「つながずに試す」で走った旅では聞かない（FTP は変えない）
+  const FEEL_MIN_SEC = 600;
+  const feelWorth = () => !!rec && !rec.sim && rec.samples.length >= FEEL_MIN_SEC;   // 記録は 1 秒に 1 つ
   function askFeel(o) {
     feeling = true;
     const host = (world && world.layer) || screen, go = d => { feeling = false; showReport({ ...o, feel: false, feltD: d }); };
     U.pickWin(host, { title: t('feel.title'), note: t('feel.note'), cls: 'feel',
       buttons: [...FEEL.map(([k, d]) => [t('feel.' + k), () => go(d)]), [t('feel.skip'), () => go(null), 'feel-skip']] });
   }
+  // まとめ（showReportNow）の途中で例外が出ても、走りを失わない：選ぶ画面へ戻し、記録（FIT）だけを書き出す（2026-11-11 見直し A1。
+  // 一時停止の「終わる」の try では、きつさの窓のあとに出す本当のまとめの例外を拾えなかった）
   function showReport(o) {
-    if (o.feel) return askFeel(o);
+    const r0 = rec;
+    try { return showReportNow(o); } catch (e) {
+      console.error('まとめを出せなかった', e);
+      run = null; rec = null; rideS = null; outing = null; freeSeg = null; trialOn = false; feeling = false; swap(null); endWorld(); resumeDone(); showSelect(); rescueFit(r0);
+    }
+  }
+  function showReportNow(o) {
+    if (o.feel && feelWorth()) return askFeel(o);
     const ftp = U.ftp(), tr = RQ.training.summarize(rec.samples, ftp);
     const recs = loadJSON(RECORD_KEY, []);
     recs.unshift({ date: rec.date.toLocaleDateString('ja-JP'), day: RQ.habit.dayKey(rec.date), hero: o.hero, course: o.course, min: Math.round(tr.sec / 60), km: (rec.dist / 1000).toFixed(1), avgW: tr.avgP, np: tr.np, tss: tr.tss, kj: tr.kj, cleared: o.cleared });
@@ -1279,23 +1431,41 @@
     { const nb = badgesAfter(o, tr, recs, up); if (nb.length) game.push([t('badge.new'), nb.map(id => `${RQ.badges.BADGES.find(b => b.id === id).sym} ${t('badge.' + id)}`).join('　')]); }   // 新しく取った勲章
     saveGhost(o);
     saveRideMetrics(rec.samples, rec.t0, ftp, o.kind || null);   // 月のレポート（試作）の走りの数値
-    const samples = rec.samples, dist = rec.dist, startMs = rec.t0, stravaText = o.stravaText(tr) + '\n' + t('sum.stravaLink');   // 説明の終わりに紹介ページ（2026-10-25 ユーザー要望）
+    const samples = rec.samples, dist = rec.dist, startMs = rec.t0, stravaText = o.stravaText(tr) + '\n' + t('sum.stravaLink', { url: RQ.pages.play });   // 説明の終わりに紹介ページ（2026-10-25 ユーザー要望）
     const storyP = askStory(o, tr, samples, dist).then(story => (story ? RQ.storyFacts.withStory(stravaText, story) : null));   // 冒険記入りの文（届かなければ null）
     const fitDesc = text => text.split('\n').slice(2).filter(Boolean).join(' / ');
-    run = null; rec = null; rideS = null; outing = null; freeSeg = null; swap(null); endWorld(); clearResume();   // まとめを出した＝控えはいらない
+    run = null; rec = null; rideS = null; outing = null; freeSeg = null; swap(null); endWorld(); resumeDone();   // 控え（rq.resume）は、FIT を書けてから消す（下の saveThenClear。2026-11-11 見直し A1）
+    const clearAfter = save => RES.saveThenClear(LS, startMs, save);
     const fitness = { series: RQ.fitness.series(recs), weekly: RQ.fitness.weekly(recs), now: RQ.fitness.now(recs) };   // 体力の推移（今日の旅も入れて）
     swap(RQ.views.summary(screen, { stravaText, title: o.title, sub: o.sub(tr), samples, ftp, hrMax: settings.hrMax || 185, rider: RQ.ui.riderKg(), dist, king, game, fitness, onBack: showSelect }));
-    { const sv = view; storyP.then(text => { if (text && sv.setStravaText) { sv.setStravaText(text); window.__rq.storyText = text; } }); }   // 届いたら「説明をコピー」の中身を差し替える
+    { const sv = view; storyP.then(text => { if (text && sv.setStravaText) { sv.setStravaText(text); window.__rq.storyText = text; } }); }
+    if (saveFailed && !saveWarned) { saveWarned = true; U.pickWin(screen, { title: t('store.fullTitle'), note: t('store.full'), buttons: [['OK', null]] }); }   // 記録を書けなかった（A7）   // 届いたら「説明をコピー」の中身を差し替える
     const ph = photo; photo = null;
     // ブラウザ版：FIT・道中の写真・まとめの画像を1つの zip でダウンロード（2026-10-22 ユーザー要望）。グラフが描き終わるのを待ってから
     if (RQ.platform.saveBundle) {
       // FIT の説明にも冒険記を入れるので、冒険記を待ってから zip にする（届かなければ、待つのは最大 25 秒＝sharecore の STORY_TIMEOUT_MS）
       const sv = view, [name] = stravaText.split('\n'), shots = ph && settings.photos !== false ? ph.shots : [];
       const wait = new Promise(res => setTimeout(res, 1500));
-      if (samples.length >= 60 || shots.length) Promise.all([storyP, wait]).then(([text]) => {
+      // iPhone・iPad（2026-11-12 試走 判断 17a）：勝手にダウンロードしない。まとめの上の「記録をダウンロード」を押して保存する。
+      // 押すまで「まだ保存していません」、保存できたら「保存しました」。控え（rq.resume）はボタンで保存できたときだけ消す（押さずに閉じたら、次に開いたとき保存し直せる）。
+      // zip は裏で先に作っておき（冒険記が届いたら作り直す）、押したらすぐ渡す（共有の窓は押した直後でないと断られる）。冒険記を待たずに押したら、今の説明文のまま
+      if (RQ.platform.env && RQ.platform.env.ios && RQ.platform.buildBundle && (samples.length >= 60 || shots.length)) {
+        let latest = stravaText, ready = null, done = false;
+        const make = () => { const text = latest; return RQ.platform.buildBundle({ fit: samples.length >= 60 ? { samples, ftp, name, description: fitDesc(text) } : null, photos: shots, startMs, label: ph ? ph.label : '' }); };
+        const prep = () => { if (done) return; const p = make(); ready = p; p.catch(() => { if (ready === p) ready = null; }); };
+        wait.then(prep);
+        storyP.then(text => { if (text) { latest = text; if (ready) prep(); } });   // 待つ前に届いたら、wait の prep が冒険記入りで作る
+        const press = () => clearAfter(async () => RQ.platform.giveBundle(await (ready || make())))
+          .then(x => { if (x.ok) { done = true; sv.setBundle(x.r); } else sv.setBundle({ manual: true, error: x.error, save: press }); });
+        sv.setBundle({ manual: true, save: press });
+        return;
+      }
+      // FIT（と写真・まとめの画像）の zip を出せたら控えを消す。失敗したら「もう一度保存」（retry）。控えは残るので、閉じても次に開いたとき保存し直せる
+      const bundle = () => Promise.all([storyP, wait]).then(([text]) => clearAfter(() => {
         const fit = samples.length >= 60 ? { samples, ftp, name, description: fitDesc(text || stravaText) } : null;
         return RQ.platform.saveBundle({ fit, photos: shots, startMs, label: ph ? ph.label : '' });
-      }).then(r => sv.setBundle(r), e => sv.setBundle({ error: e.message }));
+      })).then(x => sv.setBundle(x.ok ? x.r : { error: x.error, retry: bundle }));
+      if (samples.length >= 60 || shots.length) bundle(); else clearAfter(() => null);   // 1 分未満で写真も無い：保存する物が無い
       return;
     }
     // 道中の写真：まとめの画像と一緒に保存（Electron は FIT と同じフォルダ）。グラフが描き終わるのを待ってから
@@ -1308,10 +1478,12 @@
       const sv = view;
       const [name] = stravaText.split('\n');
       const fitP = RQ.platform.saveFit({ samples, ftp, startMs, name, description: fitDesc(stravaText) });
-      fitP.then(file => sv.setFit({ file }), e => sv.setFit({ error: e.message }));
+      // 書けたら控えを消す。失敗したら「もう一度保存」（2026-11-11 見直し A1：前は文が出るだけ）
+      const retry = () => clearAfter(() => RQ.platform.saveFit({ samples, ftp, startMs, name, description: fitDesc(stravaText) })).then(x => sv.setFit(x.ok ? { file: x.r } : { error: x.error, retry }));
+      clearAfter(() => fitP).then(x => sv.setFit(x.ok ? { file: x.r } : { error: x.error, retry }));
       // 冒険記が届いたら、同じ名前の FIT を、冒険記入りの説明で書き直す（名前は走り始めの日時なので同じファイルになる）
       Promise.all([fitP, storyP]).then(([, text]) => text && RQ.platform.saveFit({ samples, ftp, startMs, name, description: fitDesc(text) })).catch(e => console.error('冒険記入りの FIT を書けなかった', e));
-    }
+    } else clearAfter(() => null);   // 1 分未満：FIT は作らない（保存する物が無い）
   }
 
   // 今の場面（音楽が曲を選ぶのに使う。場面 → 曲の表は renderer/audio/recordings.js、手作りの曲の規則は scenes.js）。フリーライドはフィールドと同じ曲
@@ -1374,12 +1546,22 @@
       else { if (window.__rq.errors.length < 30) window.__rq.errors.push({ key, n: 1, stack: String(e && e.stack || e).slice(0, 800) }); console.error('時計の中で例外（' + what + '）', e); try { TR.note('error', key); } catch (_) {} }
     }
   };
+  // 1 回に進める時間は 0.5 秒まで（物理・戦闘の 1 歩を大きくしない）。タイマーが間引かれて間があいたとき（裏のタブ・隠れた窓・ほかのアプリに切り替えた。
+  // ブラウザは 1 秒に 1 回、長く隠れていると 1 分に 1 回まで間引く）は、0.5 秒ずつ刻んで実時間ぶん進める（2026-11-11 見直し A2・ユーザー 84B「他のアプリに切り替わった時に
+  // フリーズされるのは困る」：前は 0.5 秒で頭打ちにしていたので、間引かれると旅と記録が半分の速さになった）。
+  // CATCH_UP 秒より長い間（パソコンのスリープからの復帰など）は、走っていたとはみなさず、0.5 秒だけ進める（今までどおり）。
+  // 刻んで追いつくのは、画面が隠れていた（間引かれた）ときだけ。見えていて重いだけのときは今までどおり 0.5 秒で頭打ち（追いつこうとすると、さらに重くなって止まる）
+  const STEP = 0.5, CATCH_UP = 120;
+  let wasHidden = document.hidden;
+  document.addEventListener('visibilitychange', () => { if (document.hidden) wasHidden = true; });
   setInterval(() => {
-    const now = performance.now(), real = Math.min(0.5, (now - last) / 1000); last = now;
+    const now = performance.now(), gap = (now - last) / 1000; last = now;
     guard('trainer', () => TR.tick(now));
-    guard('clock', () => clockTick(now, real));
+    let left = !wasHidden ? Math.min(STEP, gap) : gap > CATCH_UP ? STEP : gap;
+    wasHidden = document.hidden;
+    do { const real = Math.min(STEP, left); left -= real; const draw = left <= 1e-6 && !document.hidden; guard('clock', () => clockTick(now, real, draw)); } while (left > 1e-6);   // 3D を描くのは最後の歩だけ・見えているときだけ
   }, 50);
-  function clockTick(now, real) {
+  function clockTick(now, real, draw = true) {
     const dt = real * (window.__rq.timeScale || 1);
     v = RQ.phys.physStep(v, S.power, S.grade, RQ.ui.massKg(), real);
     if (S.power > 0) v = Math.max(v, D.TUNE.minKmh / 3.6);   // 漕いでいる間は最低 1 km/h
@@ -1399,14 +1581,16 @@
     if (autoPaused && !paused && S.ergWant != null && S.erg != null) U.load({ erg: S.ergWant }, real);   // 自動の一時停止の間も、足が止まったかを見て ERG を 0 にする（画面の時計は止まっているので、ここで回す）
     if (!rec && view && view.kind === 'battle' && !paused) practiceDist += v * dt;   // 1戦だけ：記録はしないが、走った距離は出す（速さと食い違わないように）
     if (!halt) {
-      if (world) guard('world', () => world.tick(dt));
+      if (world) guard('world', () => world.tick(dt, draw));
       if ((run || rideS || trialOn) && rec && !(view && view.holding && view.holding())) guard('record', () => record(dt, v));
-      if (view) guard('view', () => view.tick(dt, now));
+      if (view) guard('view', () => view.tick(dt, now, draw));
       if ((run || rideS) && (talkSaveT -= real) <= 0) { talkSaveT = 10; saveTalkLog(); }
     }
     if ((run || trialOn) && rec && (resT -= real) <= 0) { resT = RESUME_SEC; guard('record', snapshot); }   // 走っている途中の控え（一時停止の間も）
     // 走行データの表示：旅・フリーライド・1戦だけの間はいつも出す
     RQ.hud.show(!!(run || rideS || trialOn || (view && view.kind === 'battle')));
+    // 回転数を送らないトレーナー（2026-11-11 売る前の見直し A4）：つなぐたびに 1 回、走っている間に窓で説明する（HUD の注意は、届くまで出し続ける）
+    if (S.noCad && !S.noCadTold && (run || rideS || trialOn)) { S.noCadTold = true; U.pickWin(screen, { title: t('noCad.title'), note: t('noCad.text'), cls: 'nocad-ask', buttons: [['OK', null]] }); }
     const pb = !(run || rideS || trialOn) || paused; if ($('#b-pause').hidden !== pb) $('#b-pause').hidden = pb;
     RQ.music.scene(sceneOf());
     { const ok = uturnOk(); if (uturnBtn.hidden === ok) uturnBtn.hidden = !ok; if (ok) { const w = reverser().reverseWait() > 0; if (uturnBtn.disabled !== w) uturnBtn.disabled = w; } }
@@ -1423,8 +1607,8 @@
         : view && view.left ? view.left() : null;
       RQ.hud.update({ left: left != null ? Math.max(0, left) : null, ele: h.ele, grade: h.grade, kmh: h.v * 3.6, km: rec ? rec.dist / 1000 : practiceDist / 1000, cad: S.cad, power: S.power, hr: S.hr,
         // 右の列の3本目：ERG の目標パワー、勾配のモード（フリーライドの勾配・試練・レース）ならトレーナーへ送っている勾配。どちらでもなければ出さない
-        target: S.erg != null ? { kind: 'erg', v: S.erg, down: S.ergWant != null && S.erg < S.ergWant - 1 } : (rideS || trialOn) ? { kind: 'grade', v: S.grade * 100, off: !!(rideS && !rideS.race && view && view.setMode) } : run && !run.done && settings.ergOn === false ? { kind: 'grade', v: S.grade * 100, off: true } : null,
-        note: S.stale ? t('hud.noData') : S.re.trainer || S.re.hr || S.re.pm ? t('hud.reconnect') : autoPaused ? t('hud.autoPause') : ergOff >= ERG_OFF_SEC ? t('hud.ergOff') : '' });
+        target: S.erg != null ? { kind: 'erg', v: S.erg, down: S.ergWant != null && S.erg < S.ergWant - 1 } : (rideS || trialOn) ? { kind: 'grade', v: S.grade * 100, off: !!(rideS && !rideS.race && view && view.setMode) } : run && !run.done && (settings.ergOn === false || S.loadRefused) ? { kind: 'grade', v: S.grade * 100, off: true } : null,
+        note: S.stale ? t('hud.noData') : S.re.trainer || S.re.hr || S.re.pm ? t('hud.reconnect') : S.noCad ? t('hud.noCad') : autoPaused ? t('hud.autoPause') : ergOff >= ERG_OFF_SEC ? t('hud.ergOff') : '' });
     }
     $('#m-power').textContent = Math.round(S.power);
     $('#m-cad').textContent = Math.round(S.cad);
@@ -1443,31 +1627,56 @@
      旅・女王の試練の間、RESUME_SEC 秒ごとに、記録と旅の進みを localStorage に書く。読み直して開いたら「続きから走る（旅の途中だけ）／ここまでを保存する／捨てる」。
      まとめを出したら・選ぶ画面に戻ったら消す。続きからは、同じ位置・同じ旅の進み・残り時間から（戦闘の途中なら、その戦闘をはじめから。ゴーストは出さない）。
      読み直すまでの時間は、一時停止と同じく記録のすき間（FIT は 1 つ）。 */
-  const RES = RQ.resume, RESUME_SEC = 5, LS = (() => { try { return window.localStorage || null; } catch (e) { return null; } })();
-  let resW = {}, resT = RESUME_SEC, resumeAsk = null;
+  const RES = RQ.resume, RESUME_SEC = 5, LS = STORE;
+  // resumeAsk：聞いている控え（選ぶまで、と「ここまでを保存する」のまとめを出し終えるまで残す）。resumeSaving：保存を選んだ（まとめの途中）
+  let resW = {}, resT = RESUME_SEC, resumeAsk = null, resumeSaving = false, resumeBox = null;
+  // 新しく走り始めてよいか。聞いている途中なら、窓が消えていれば出し直して、始めない
+  function resumeHold() {
+    if (!resumeAsk) return false;
+    if (!resumeSaving && !(resumeBox && resumeBox.el.isConnected)) askResume(resumeAsk);
+    return true;
+  }
   function snapshot() {
     if (!LS || !rec || !(run || trialOn) || !outing) return;
-    resumeAsk = null;   // 新しい走りが始まった（聞いていた控えは、これで上書き）
+    if (resumeAsk) return;   // 前の控えを聞いている途中・保存している途中は書かない（前の走りを上書きして消さない）
     const ex = world && world.extras();
     RES.save(LS, { kind: trialOn || (run && run.trial) ? 'trial' : 'quest', at: Date.now(), rec, run,
       pos: ex ? { road: ex.road, s: ex.s, dir: ex.dir } : null, ghost: questGhost, planned: !!(run && !run.cont && questGhost),
       outing, freeSeg, tod: RQ.tod.sec, talkLog, heroId: run ? run.heroId : trialHero, trialHero, trialInfo, trialStart }, resW);
   }
-  function clearResume() { resumeAsk = null; resW = {}; if (LS) RES.clear(LS); }
+  function clearResume() { resumeDone(); if (LS) RES.clear(LS); }
+  function resumeDone() { resumeAsk = null; resumeSaving = false; resW = {}; unveil(); }   // 聞き終えた（控えそのものは消さない）
+  // まとめを出せなかったとき、記録（FIT）だけを書き出す（2026-11-11 見直し A1）。書けたら控えを消し、選ぶ画面に知らせる。書けなければ控えを残す（次に開いたときに保存し直せる）
+  function rescueFit(r0) {
+    if (!r0 || !r0.samples) return;
+    RES.saveThenClear(LS, r0.t0, async () => {
+      if (r0.samples.length < 60) return null;
+      const fit = { samples: r0.samples, ftp: U.ftp(), name: 'Ride on Quest', description: '' };
+      if (RQ.platform.saveBundle) return (await RQ.platform.saveBundle({ fit, photos: [], startMs: r0.t0 })).name;
+      if (RQ.platform.saveFit) return RQ.platform.saveFit({ ...fit, startMs: r0.t0 });
+      throw new Error('no saveFit');
+    }).then(x => { if (x.ok && !x.r) return; U.pickWin(screen, { title: x.ok ? t('sum.rescued', { file: x.r }) : t('sum.rescueFailed'), buttons: [['OK', null]] }); });
+  }
+  // 窓が出ている間は、後ろの選ぶ画面を押せない・フォーカスできない（inert）。上の帯の「設定」を閉じると選ぶ画面を描き直すので、showSelect がもう一度聞く
+  function unveil() { if (resumeBox) { resumeBox.remove(); resumeBox = null; } screen.querySelectorAll('.resume-veil').forEach(v => v.remove()); [...screen.children].forEach(c => { c.inert = false; }); }
   function askResume(snap) {
-    resumeAsk = snap;
+    resumeAsk = snap; unveil();
+    [...screen.children].forEach(c => { c.inert = true; });
+    screen.appendChild(el('div', 'resume-veil'));
     const hero = D.HEROES[snap.heroId] || D.HEROES[D.HERO_ORDER[0]], go = RES.canContinue(snap);
     const ago = t('resume.ago', { n: Math.max(0, Math.round((Date.now() - snap.at) / 60000)) });
     const note = t(snap.kind === 'trial' ? 'resume.trial' : 'resume.quest', { hero: hero.n, m: Math.round(snap.rec.samples.length / 60), km: RQ.units.dist((snap.rec.dist || 0) / 1000, 2), ago })
       + (go && snap.run.seg.type === 'battle' ? ' ' + t('resume.goNote') : '');
     const buttons = [...(go ? [[t('resume.go'), () => resumeGo(snap)]] : []), [t('resume.save'), () => resumeSave(snap)], [t('resume.drop'), clearResume]];
-    U.pickWin(screen, { title: t('resume.title'), note, buttons, cls: 'resume-ask' });
+    resumeBox = U.pickWin(screen, { title: t('resume.title'), note, buttons, cls: 'resume-ask' });
+    const first = resumeBox.el.querySelector('button'); if (first) first.focus();
   }
   // 控えの中身を、今の走りに戻す（画面はまだ作らない）
   function restoreResume(snap) {
-    leaveRun(); resumeAsk = null;
+    leaveRun(); unveil();
     rec = RES.bridgeGap(snap.rec); outing = snap.outing || { parts: [], hero: snap.heroId, course: snap.ghost ? snap.ghost.course : 'trial' }; freeSeg = snap.freeSeg || null;
-    questGhost = snap.ghost || null; RQ.tod.sec = snap.tod || 0; hourReset();
+    questGhost = snap.ghost || null; hourReset(); RQ.tod.sec = snap.tod || 0;
+    if (outing.ghost && questGhost) outing.ghost = questGhost;   // 旅では同じ物（startRun）。JSON で別々になるので戻す（別のままだと、あとでコースを替えたとき questGhost だけ前のコースのまま）
     if (snap.talkLog && typeof snap.talkLog === 'object') Object.assign(talkLog, snap.talkLog);
     trialHero = snap.trialHero || null; trialInfo = snap.trialInfo || null; trialStart = snap.trialStart || null;
     run = snap.run ? RES.unpackRun(snap.run, { talkLog, areaNow: areaNow(snap.pos) }) : null;
@@ -1475,16 +1684,17 @@
   // ここまでを保存する：一時停止の「終わる」と同じ道（まとめ・FIT・写真は無し・キャラの進み）
   function resumeSave(snap) {
     try {
-      restoreResume(snap);
+      restoreResume(snap); resumeSaving = true;   // まとめを出し終える（showReport の resumeDone）まで、新しく走り始めない
+      screen.innerHTML = '';   // 後ろの選ぶ画面を消す（きつさの窓が選ぶ画面の上に出て、そこから旅を始められた）
       if (snap.kind === 'trial' && !run) { trialOn = true; return finishTrial(); }
       if (run && run.trial && !run.closed) return finishTrial();
       finishOuting(run ? !!run.done : true);
-    } catch (e) { console.error('控えからまとめを出せなかった', e); clearResume(); showSelect(); }
+    } catch (e) { console.error('控えからまとめを出せなかった', e); resumeDone(); leaveRun(); rec = null; showSelect(); rescueFit(snap.rec); }   // FIT だけは書き出す（A1）
   }
   // 続きから走る：同じ位置・同じ向きの 3D の島で、旅の進みのまま
   function resumeGo(snap) {
     try {
-      restoreResume(snap);
+      restoreResume(snap); resumeAsk = null;
       const g = questGhost, course = g ? courseOf(g.course) : courseOf(settings.courseId), side = g ? g.side : 'right';
       const start = snap.pos || RQ.roadnet.courseStart(net, course, side);
       photo = newPhoto('quest', `${course.name}-${D.HEROES[run.heroId].n}`);
@@ -1492,7 +1702,7 @@
       world = RQ.world.create(screen, { net, start, plan: snap.planned ? RQ.roadnet.coursePlan(net, course, side) : null, heroId: run.heroId, dots: dotsNow(), ghosts: [],
         encounters: RQ.encounters.create({ net, ghosts: [], seed: (Date.now() % 2147483647) | 0 }) });
       nextSegment();
-    } catch (e) { console.error('控えから続きを走れなかった', e); clearResume(); showSelect(); }
+    } catch (e) { console.error('控えから続きを走れなかった', e); resumeDone(); leaveRun(); rec = null; showSelect(); rescueFit(snap.rec); }   // FIT だけは書き出す（A1）
   }
   window.__rq.resume = { snapshot, load: () => (LS ? RES.load(LS) : null), ask: () => resumeAsk };   // テスト用
 
@@ -1502,5 +1712,5 @@
   Object.defineProperty(window.__rq, 'run', { get: () => run });
   Object.defineProperty(window.__rq, 'ghostList', { get: () => (world && world.ghostList) || (view && view.ghostList) || null });   // テスト用：ゴーストの配列（足すと出る）
   Object.defineProperty(window.__rq, 'ghosts', { get: () => (world && world.ghostsNow && world.ghostsNow()) || (view && view.ghostsNow && view.ghostsNow()) || [] });   // テスト用：いまのゴーストの出方
-  { const snap = LS ? RES.load(LS) : null; if (RES.worthAsking(snap)) resumeAsk = snap; showSelect(); if (resumeAsk) askResume(resumeAsk); }   // 前の走りが途中なら聞く（短すぎる・古い控えは showSelect が消す）
+  { const snap = LS ? RES.load(LS) : null; if (RES.worthAsking(snap)) resumeAsk = snap; else if (LS) RES.clear(LS); showSelect(); }   // 前の走りが途中なら、showSelect の終わりで聞く（短すぎる・古い控えは showSelect が消す）
 })();

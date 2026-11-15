@@ -5,6 +5,7 @@
   const UUID = {
     FTMS: '00001826-0000-1000-8000-00805f9b34fb', IBD: '00002ad2-0000-1000-8000-00805f9b34fb', CP: '00002ad9-0000-1000-8000-00805f9b34fb',          // Fitness Machine: Indoor Bike Data / Control Point
     FEAT: '00002acc-0000-1000-8000-00805f9b34fb', STATUS: '00002ada-0000-1000-8000-00805f9b34fb',                    // Fitness Machine Feature / Status（補正＝スピンダウンに使う）
+    TSTAT: '00002ad3-0000-1000-8000-00805f9b34fb',   // Training Status（記録に残すだけ。2026-11-15 NOZA V）
     CPS: '00001818-0000-1000-8000-00805f9b34fb', CPM: '00002a63-0000-1000-8000-00805f9b34fb',                        // Cycling Power: Measurement
     HRS: '0000180d-0000-1000-8000-00805f9b34fb', HRM: '00002a37-0000-1000-8000-00805f9b34fb',                        // 心拍（表示だけ。ゲームの操作には使わない）
     TFEC: '6e40fec1-b5a3-f393-e0a9-e50e24dcca9e',    // Tacx FE-C over BLE
@@ -110,6 +111,9 @@
 
   // つなぐの失敗のうち、押してすぐ（3秒以内）に返った最初の1回は、1秒おいてもう一度だけ試す。
   // macOS で Bluetooth の許可を初めて聞く間などに、1回目だけ失敗する（2026-10-21 ユーザーの報告：2回目で選ぶ窓が出る）。やめた（cancel）ときは試さない
+  // つなぐ機器を選ぶ窓を閉じただけ（選ばなかった）か。Chrome は NotFoundError「User cancelled the requestDevice() chooser.」（2026-11-12 売る前の見直し B6：
+  // 閉じただけで「つなげませんでした: User cancelled … — Zwift などほかのアプリを閉じてから…」と出ていた）
+  const cancelled = err => /cancel/i.test(`${(err && err.name) || ''} ${(err && err.message) || ''}`);
   function retryConnect(err, ms, tries) {
     const m = `${(err && err.name) || ''} ${(err && err.message) || ''}`;
     return tries < 1 && ms < 3000 && !/cancel/i.test(m);
@@ -139,7 +143,7 @@
   // 足を止めても、フライホイールが惰性で回る間は、ERG のブレーキのぶんをトレーナーがパワーとして送ってくる（試走：0 rpm で 108 W・31 km/h）
   const STILL_RPM = 10;
   const pedalPower = (power, cad) => (cad == null || cad < STILL_RPM ? 0 : Math.max(0, power || 0));
-  const api = { STILL_RPM, pedalPower, spinDownFrame, parseFeatures, parseStatus, PM_MATCH, powerMatch, matchedErg, UUID, retryConnect, parseHRM, GRADE_MIN, GRADE_MAX, parseCPResponse, parseIBD, parseFEC, fecFrame, makeCPMParser, gradeUnits, ftmsGradeFrame, fecGradePage, ergWatts, ftmsPowerFrame, fecPowerPage };
+  const api = { STILL_RPM, pedalPower, spinDownFrame, parseFeatures, parseStatus, PM_MATCH, powerMatch, matchedErg, UUID, retryConnect, cancelled, parseHRM, GRADE_MIN, GRADE_MAX, parseCPResponse, parseIBD, parseFEC, fecFrame, makeCPMParser, gradeUnits, ftmsGradeFrame, fecGradePage, ergWatts, ftmsPowerFrame, fecPowerPage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else (root.RQ = root.RQ || {}).protocol = api;
 })(typeof window !== 'undefined' ? window : globalThis);

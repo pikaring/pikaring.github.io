@@ -108,7 +108,7 @@
     set.insertBefore(box, set.querySelector('h2') ? set.querySelector('h2').nextSibling : set.firstChild);
     draw();
   }
-  if (clientId && root.crypto && root.crypto.subtle) {
+  if (clientId && cfg.itch && cfg.itch.login !== false && root.crypto && root.crypto.subtle) {   // login: false のあいだ（発売まで。2026-11-15）は出さない
     const cb = parseCallback(root.location.search);
     const go = () => { mount(); if (cb) finishLogin(cb); else check(); };
     if (doc.readyState === 'loading') root.addEventListener('DOMContentLoaded', go); else go();
